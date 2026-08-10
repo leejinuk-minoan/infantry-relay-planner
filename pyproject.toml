@@ -1,0 +1,16 @@
+[project]
+name = "infantry-relay-planner"
+version = "0.1.0"
+description = "Offline DEM/DSM based infantry relay placement planner"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=1.26",
+  "rasterio>=1.3",
+  "pyproj>=3.6",
+  "mgrs>=1.4",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+

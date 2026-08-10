@@ -1,0 +1,75 @@
+"""Application configuration and canonical Drone Planner data paths."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import os
+import sys
+
+
+DRONE_ROOT = Path(r"C:\Users\USER\Desktop\drone-paln")
+DEFAULT_DEM = DRONE_ROOT / "METADATA_MAP" / "DEM_PROCESSED" / (
+    "south_korea_dem_90m_epsg5179_alltiles.tif"
+)
+DEFAULT_DSM = DRONE_ROOT / "METADATA_MAP" / (
+    "DSM_PROXY_GAP_FILLED_FROM_MCEE_WMS_2025"
+) / "south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif"
+DEFAULT_BASEMAP = DRONE_ROOT / "METADATA_MAP" / "BASEMAP" / "south-korea.pmtiles"
+
+EXPECTED_SHA256 = {
+    "dem": "9142905a2f77cfef14ebe6bc3a1ffec169baa18003db03411996d00854271fe2",
+    "dsm": "10aa575dd0f9f1b0c423fc8c693332a5ffc7f5e10263b5bafd673585988b5f7f",
+    "basemap": "d47207a2cba604fdf7cf80ca211e818c82e5992f3136d8570c3411a4e022c804",
+}
+
+
+def packaged_data_paths() -> tuple[Path, Path, Path] | None:
+    """Return data files placed beside a frozen desktop executable."""
+    if not getattr(sys, "frozen", False):
+        return None
+    data_root = Path(sys.executable).resolve().parent / "data"
+    return (
+        data_root / "south_korea_dem_90m_epsg5179_alltiles.tif",
+        data_root / "south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif",
+        data_root / "south-korea.pmtiles",
+    )
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    dem_path: Path
+    dsm_path: Path
+    basemap_path: Path
+    host: str = "127.0.0.1"
+    port: int = 63821
+    frequency_hz: float = 30_000_000.0
+    profile_spacing_m: float = 90.0
+    candidate_spacing_m: float = 450.0
+    effective_earth_radius_m: float = 8_500_000.0
+
+    @classmethod
+    def from_environment(cls) -> "AppConfig":
+        packaged = packaged_data_paths()
+        default_dem, default_dsm, default_basemap = (
+            packaged if packaged is not None else (DEFAULT_DEM, DEFAULT_DSM, DEFAULT_BASEMAP)
+        )
+        return cls(
+            dem_path=Path(os.environ.get("RELAY_PLANNER_DEM", default_dem)),
+            dsm_path=Path(os.environ.get("RELAY_PLANNER_DSM", default_dsm)),
+            basemap_path=Path(
+                os.environ.get("RELAY_PLANNER_BASEMAP", default_basemap)
+            ),
+            port=int(os.environ.get("RELAY_PLANNER_PORT", "63821")),
+        )
+
+    def validate(self) -> None:
+        missing = [
+            str(path)
+            for path in (self.dem_path, self.dsm_path, self.basemap_path)
+            if not path.is_file()
+        ]
+        if missing:
+            raise FileNotFoundError("필수 데이터 파일을 찾을 수 없습니다: " + ", ".join(missing))
+        if self.host not in {"127.0.0.1", "localhost"}:
+            raise ValueError("로컬 루프백 주소만 사용할 수 있습니다.")

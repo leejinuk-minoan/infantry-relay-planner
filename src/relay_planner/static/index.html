@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>기동로 통신중계소 배치 분석기</title>
+  <link rel="stylesheet" href="/vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-mark">◎</div>
+    <div class="brand-copy">
+      <strong>기동로 통신중계소 배치 분석기</strong>
+      <span>DEM/DSM 기반 보병 통신 연결 분석</span>
+    </div>
+    <div class="top-status">
+      <span id="data-status" class="status-chip pending">데이터 확인 중</span>
+      <span id="analysis-status" class="status-chip">분석 대기</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="map-pane">
+      <div id="map"></div>
+      <div class="map-toolbar" aria-label="지도 도구">
+        <button id="zoom-in" title="확대">＋</button>
+        <button id="zoom-out" title="축소">−</button>
+        <button id="fit-map" title="입력 범위 보기">⌂</button>
+        <span></span>
+        <button id="mode-command" title="지휘소 지정">CP</button>
+        <button id="mode-route" title="기동로 점 추가">＋P</button>
+        <button id="undo-route" title="마지막 점 취소">↶</button>
+      </div>
+      <div class="legend">
+        <strong>범례</strong>
+        <span><i class="swatch command"></i>지휘소</span>
+        <span><i class="swatch relay"></i>중계소</span>
+        <span><i class="swatch connected"></i>연결</span>
+        <span><i class="swatch warning"></i>경계</span>
+        <span><i class="swatch disconnected"></i>음영</span>
+        <span><i class="swatch nodata"></i>NoData</span>
+      </div>
+      <div id="map-hint" class="map-hint">지휘소 지정부터 시작하십시오.</div>
+      <div id="map-popup" class="map-info hidden"></div>
+    </section>
+
+    <aside class="control-pane">
+      <nav class="tabs" aria-label="분석 단계">
+        <button class="tab active" data-tab="input">입력</button>
+        <button class="tab" data-tab="route">기동로</button>
+        <button class="tab" data-tab="relay">중계소</button>
+        <button class="tab" data-tab="results">추천결과</button>
+        <button class="tab" data-tab="relocation">이동배치</button>
+      </nav>
+
+      <div class="panel-scroll">
+        <section class="tab-panel active" data-panel="input">
+          <div class="section-head">
+            <div><small>MISSION</small><h2>임무 입력</h2></div>
+            <button id="new-project" class="text-btn">초기화</button>
+          </div>
+          <label>지휘소 MGRS</label>
+          <div class="inline-form">
+            <input id="command-mgrs" maxlength="15" placeholder="예: 52SDG2700096000">
+            <button id="apply-command-mgrs" class="secondary">적용</button>
+          </div>
+          <button id="pick-command" class="secondary full">지도에서 지휘소 선택</button>
+          <div id="command-card" class="info-card empty">지휘소를 지정하십시오.</div>
+
+          <label>지휘소 안테나</label>
+          <select id="command-antenna">
+            <option value="long" selected>롱 안테나 · 평지 8 km</option>
+            <option value="short">숏 안테나 · 평지 4 km</option>
+          </select>
+
+          <div class="fixed-grid">
+            <div><span>운용 주파수</span><strong>30 MHz</strong></div>
+            <div><span>지휘소 높이</span><strong>DEM +5 m</strong></div>
+            <div><span>보병 높이</span><strong>DEM +2 m</strong></div>
+            <div><span>성공 기준</span><strong>분석점 80%</strong></div>
+          </div>
+          <div class="notice warning">DSM은 실측자료가 아닌 토지피복 기반 휴리스틱 프록시입니다.</div>
+
+          <div class="file-actions">
+            <button id="save-project" class="secondary">프로젝트 저장</button>
+            <label class="file-button">프로젝트 불러오기<input id="load-project" type="file" accept="application/json"></label>
+          </div>
+        </section>
+
+        <section class="tab-panel" data-panel="route">
+          <div class="section-head"><div><small>ROUTE</small><h2>보병 기동로</h2></div><span id="route-count" class="count-badge">0 / 30</span></div>
+          <p class="help">최대 5개 부대를 선택해 각각 지도에 점을 찍으십시오. 모든 점은 드래그해 수정할 수 있습니다.</p>
+          <div id="unit-list" class="unit-list"></div>
+          <div class="button-row compact">
+            <button id="add-unit" class="secondary">＋ 부대 추가</button>
+            <button id="remove-unit" class="danger-ghost">선택 부대 삭제</button>
+          </div>
+          <div class="button-row">
+            <button id="start-route" class="primary">기동로 점 추가</button>
+            <button id="finish-route" class="secondary">입력 완료</button>
+          </div>
+          <div class="button-row compact">
+            <button id="undo-route-panel" class="secondary">마지막 점 취소</button>
+            <button id="clear-route" class="danger-ghost">전체 삭제</button>
+          </div>
+          <div id="route-summary" class="info-card empty">최소 2개 점이 필요합니다.</div>
+          <ol id="route-list" class="point-list"></ol>
+        </section>
+
+        <section class="tab-panel" data-panel="relay">
+          <div class="section-head"><div><small>RELAY</small><h2>중계소 구성</h2></div></div>
+          <label for="relay-count">사용 가능한 중계소 수</label>
+          <div class="range-row">
+            <input id="relay-count" type="range" min="1" max="20" value="3">
+            <output id="relay-count-output">3개</output>
+          </div>
+          <div id="relay-list" class="relay-list"></div>
+          <div class="notice">모든 중계소 안테나 중심은 DEM +5 m입니다. 설치 후보는 NoData만 제외합니다.</div>
+        </section>
+
+        <section class="tab-panel" data-panel="results">
+          <div class="section-head"><div><small>ANALYSIS</small><h2>고정배치 추천</h2></div></div>
+          <button id="run-analysis" class="primary full large">최적 배치 분석 실행</button>
+          <div id="analysis-progress" class="progress hidden"><span></span><p>지형과 통신경로를 분석하고 있습니다.</p></div>
+          <div id="result-empty" class="empty-state">입력을 완료한 뒤 분석을 실행하십시오.</div>
+          <div id="result-content" class="hidden">
+            <div id="plan-cards" class="plan-cards"></div>
+            <div id="result-metrics" class="metrics"></div>
+            <h3>부대별 연결</h3>
+            <div id="unit-results" class="unit-results"></div>
+            <h3>추천 중계소</h3>
+            <div id="result-relays" class="result-list"></div>
+            <h3>기동로 수정 검토 구간</h3>
+            <div id="gap-list" class="result-list"></div>
+            <div class="file-actions">
+              <button id="export-csv" class="secondary">결과 CSV</button>
+              <button id="export-map" class="secondary">지도 PNG</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="tab-panel" data-panel="relocation">
+          <div class="section-head"><div><small>RELOCATION</small><h2>즉시 이동배치</h2></div></div>
+          <div class="notice warning">철수·이동·재설치 시간은 0이며 지정 전환점에서 즉시 이동한다고 가정합니다.</div>
+          <div id="relocation-content" class="empty-state">분석 후 이동배치 필요 여부를 표시합니다.</div>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span id="cursor-mgrs">MGRS -</span>
+    <span id="footer-data">DEM/DSM -</span>
+    <span id="footer-route">기동로 0점</span>
+    <span id="footer-relays">중계소 3개</span>
+    <span class="push">계획지원용 추정 결과 · 현장 통달시험 필요</span>
+  </footer>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/vendor/maplibre-gl-csp.js"></script>
+  <script src="/vendor/pmtiles.js"></script>
+  <script src="/map.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

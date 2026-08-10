@@ -1,0 +1,22 @@
+기동로 통신중계소 배치 분석기
+================================
+
+1. ZIP 파일을 원하는 폴더에 완전히 압축 해제합니다.
+2. "InfantryRelayPlanner.exe"를 더블클릭합니다.
+3. 기본 브라우저에서 분석 화면이 자동으로 열립니다.
+
+주의사항
+--------
+- EXE만 따로 옮기지 말고 _internal 및 data 폴더와 항상 함께 보관하십시오.
+- 인터넷 연결과 Python 설치는 필요하지 않습니다.
+- Windows Defender가 처음 실행을 확인하면 배포 출처를 확인한 뒤 실행하십시오.
+- 프로그램을 다시 실행하면 이미 실행 중인 서버를 이용해 화면만 새로 엽니다.
+- 종료하려면 "프로그램_종료.cmd"를 실행하십시오.
+- 파일 무결성 확인값은 "SHA256SUMS.txt"에 있습니다.
+- 분석 결과는 계획지원용 추정값이며 현장 통달시험을 대체하지 않습니다.
+
+데이터 구성
+-----------
+- data\south_korea_dem_90m_epsg5179_alltiles.tif
+- data\south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif
+- data\south-korea.pmtiles
