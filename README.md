@@ -33,16 +33,31 @@ Drone Planner의 전국 DEM·휴리스틱 DSM·오프라인 배경지도를 읽�
 - 장거리 LOS: 평지 기준에 포함된 회절손실이 고지대 무차폐 경로에서 줄어드는 만큼 명목거리 밖 링크를 최대 2배 탐색
 - 통신격자: Drone Planner와 동일한 EPSG:5179 90 m 정방셀. 4/8 km 명목반경만 색상 판정하고 바깥쪽 2배 탐색영역은 회색 사선 표시
 - DSM: 절대 MSL 휴리스틱 프록시, `max(DSM, DEM)` 보정
-- 고정배치 대안: `고지대 우선안`, `최적 연결안`, `중/후반 기동로 중심안`을 이 순서로 표시
+- 고정배치 대안: `도로 인근 우선안`, `최적 연결안`, `중/후반 기동로 중심안`을 이 순서로 표시
+- 도로 인근 우선안: 중계소를 도로 가장자리 5 m → 10 m → 20 m → 30 m 이내 순서로 탐색하고, 먼저 지휘소 연결망에 연결되는 거리대에서 선정. 같은 거리대 안에서는 차량도로(고속도로~서비스도로) > 임도 > 농로 가점을 RF 연결 효용에 더함. 30 m 이내 후보가 모두 연결되지 않을 때만 도로거리 패널티를 적용해 30 m 밖에서 선정
+- 도로자료: 오프라인 배경지도(OSM Shortbread `streets` z14)에서 터널·철도·보행로·자전거도로를 제외하고 추출. `track`은 OSM 산림 폴리곤 안이면 임도, 밖이면 농로로 구분. 도로 가장자리 = OSM 중심선 거리 − 도로종류별 추정 반폭
 - 중/후반 중심 가중치: 각 부대 기동로의 누적 도상거리를 3등분하여 전반 0.7, 중반 1.0, 후반 1.5를 후보지 선정에 적용. 80% 성공 판정은 가중하지 않은 실제 분석점 비율 사용
 
 이 결과는 계획지원용 추정치이며 현장 통달시험을 대체하지 않습니다.
+
+## 개발 환경
+
+이 프로젝트 전용 가상환경 `.venv`(Python 3.11)를 사용합니다. 다른 프로젝트의 환경은 사용하지 않습니다.
+데이터 파일은 `data` 폴더에 둡니다(`south_korea_dem_90m_epsg5179_alltiles.tif`,
+`south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif`, `south-korea.pmtiles`,
+`south_korea_roads_epsg5179.npz`).
+
+도로 색인(`south_korea_roads_epsg5179.npz`)은 배경지도에서 QGIS 내장 Python(GDAL PMTiles 드라이버)으로 생성합니다.
+
+```powershell
+tools\qgis_python.cmd tools\build_road_index.py data\south-korea.pmtiles data\south_korea_roads_epsg5179.npz
+```
 
 ## 검증
 
 ```powershell
 $env:PYTHONPATH='src'
-& 'C:\Users\USER\Desktop\drone-paln\.tmp\task-036cd-local-offline-ui-integration\.venv\Scripts\python.exe' -m pytest -q
+.venv\Scripts\python.exe -m pytest -q
 ```
 
 상세 요구사항은 `docs/requirements.md`에 있습니다.

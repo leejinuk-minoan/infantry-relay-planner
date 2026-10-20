@@ -6,3 +6,6 @@ relay_planner.pid
 build/
 dist/
 tmp/
+.venv/
+data/
+*.zip

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import ceil, floor
 from pathlib import Path
 from typing import Iterable
@@ -14,6 +14,7 @@ from pyproj import Transformer
 from rasterio.windows import Window
 
 from .models import GeoPoint, ProjectedPoint
+from .roads import RoadNetwork, RoadSegments
 
 
 @dataclass
@@ -24,6 +25,24 @@ class TerrainWindow:
     nodata: float
     row_offset: int
     col_offset: int
+    road_network: RoadNetwork | None = None
+    _road_segments: RoadSegments | None = field(default=None, repr=False)
+
+    @property
+    def bounds(self) -> tuple[float, float, float, float]:
+        """Projected (left, bottom, right, top) of the loaded window."""
+        rows, cols = self.dem.shape
+        left, top = self.transform * (self.col_offset, self.row_offset)
+        right, bottom = self.transform * (self.col_offset + cols, self.row_offset + rows)
+        return min(left, right), min(bottom, top), max(left, right), max(bottom, top)
+
+    def roads(self) -> RoadSegments | None:
+        """Road pieces of this window, loaded on first use."""
+        if self.road_network is None:
+            return None
+        if self._road_segments is None:
+            self._road_segments = self.road_network.segments(*self.bounds)
+        return self._road_segments
 
     def sample_xy(
         self, xs: np.ndarray | list[float], ys: np.ndarray | list[float]
@@ -71,9 +90,12 @@ class TerrainWindow:
 class TerrainData:
     """Owns raster handles and coordinate transformations for one process."""
 
-    def __init__(self, dem_path: Path, dsm_path: Path) -> None:
+    def __init__(
+        self, dem_path: Path, dsm_path: Path, roads_path: Path | None = None
+    ) -> None:
         self.dem_path = Path(dem_path)
         self.dsm_path = Path(dsm_path)
+        self.roads = RoadNetwork(Path(roads_path)) if roads_path is not None else None
         self.dem = rasterio.open(self.dem_path)
         self.dsm = rasterio.open(self.dsm_path)
         if self.dem.crs != self.dsm.crs:
@@ -134,6 +156,7 @@ class TerrainData:
             nodata=float(self.dem.nodata if self.dem.nodata is not None else -9999.0),
             row_offset=row0,
             col_offset=col0,
+            road_network=self.roads,
         )
 
     def public_metadata(self) -> dict[str, object]:
@@ -145,4 +168,5 @@ class TerrainData:
             "nodata": self.dem.nodata,
             "bounds_projected": [bounds.left, bounds.bottom, bounds.right, bounds.top],
             "dsm_policy": "heuristic_proxy_absolute_msl_clamped_to_dem",
+            "roads": None if self.roads is None else "OSM streets (차량도로·임도·농로), 도로 가장자리 기준 거리",
         }

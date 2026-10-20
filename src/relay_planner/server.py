@@ -31,7 +31,7 @@ class RelayPlannerServer(ThreadingHTTPServer):
         config.validate()
         self.config = config
         self.static_root = static_root.resolve()
-        self.terrain = TerrainData(config.dem_path, config.dsm_path)
+        self.terrain = TerrainData(config.dem_path, config.dsm_path, config.roads_path)
         super().__init__((config.host, config.port), RelayPlannerHandler)
 
     def server_close(self) -> None:

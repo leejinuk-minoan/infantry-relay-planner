@@ -20,3 +20,4 @@
 - data\south_korea_dem_90m_epsg5179_alltiles.tif
 - data\south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif
 - data\south-korea.pmtiles
+- data\south_korea_roads_epsg5179.npz (도로 인근 우선안용 OSM 도로 색인)

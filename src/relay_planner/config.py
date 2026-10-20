@@ -1,4 +1,4 @@
-"""Application configuration and canonical Drone Planner data paths."""
+"""Application configuration and data paths (project ``data`` folder)."""
 
 from __future__ import annotations
 
@@ -8,14 +8,11 @@ import os
 import sys
 
 
-DRONE_ROOT = Path(r"C:\Users\USER\Desktop\drone-paln")
-DEFAULT_DEM = DRONE_ROOT / "METADATA_MAP" / "DEM_PROCESSED" / (
-    "south_korea_dem_90m_epsg5179_alltiles.tif"
-)
-DEFAULT_DSM = DRONE_ROOT / "METADATA_MAP" / (
-    "DSM_PROXY_GAP_FILLED_FROM_MCEE_WMS_2025"
-) / "south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif"
-DEFAULT_BASEMAP = DRONE_ROOT / "METADATA_MAP" / "BASEMAP" / "south-korea.pmtiles"
+PROJECT_DATA = Path(__file__).resolve().parents[2] / "data"
+DEFAULT_DEM = PROJECT_DATA / "south_korea_dem_90m_epsg5179_alltiles.tif"
+DEFAULT_DSM = PROJECT_DATA / "south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif"
+DEFAULT_BASEMAP = PROJECT_DATA / "south-korea.pmtiles"
+DEFAULT_ROADS = PROJECT_DATA / "south_korea_roads_epsg5179.npz"
 
 EXPECTED_SHA256 = {
     "dem": "9142905a2f77cfef14ebe6bc3a1ffec169baa18003db03411996d00854271fe2",
@@ -24,7 +21,7 @@ EXPECTED_SHA256 = {
 }
 
 
-def packaged_data_paths() -> tuple[Path, Path, Path] | None:
+def packaged_data_paths() -> tuple[Path, Path, Path, Path] | None:
     """Return data files placed beside a frozen desktop executable."""
     if not getattr(sys, "frozen", False):
         return None
@@ -33,6 +30,7 @@ def packaged_data_paths() -> tuple[Path, Path, Path] | None:
         data_root / "south_korea_dem_90m_epsg5179_alltiles.tif",
         data_root / "south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif",
         data_root / "south-korea.pmtiles",
+        data_root / "south_korea_roads_epsg5179.npz",
     )
 
 
@@ -41,6 +39,7 @@ class AppConfig:
     dem_path: Path
     dsm_path: Path
     basemap_path: Path
+    roads_path: Path | None = None
     host: str = "127.0.0.1"
     port: int = 63821
     frequency_hz: float = 30_000_000.0
@@ -51,8 +50,10 @@ class AppConfig:
     @classmethod
     def from_environment(cls) -> "AppConfig":
         packaged = packaged_data_paths()
-        default_dem, default_dsm, default_basemap = (
-            packaged if packaged is not None else (DEFAULT_DEM, DEFAULT_DSM, DEFAULT_BASEMAP)
+        default_dem, default_dsm, default_basemap, default_roads = (
+            packaged
+            if packaged is not None
+            else (DEFAULT_DEM, DEFAULT_DSM, DEFAULT_BASEMAP, DEFAULT_ROADS)
         )
         return cls(
             dem_path=Path(os.environ.get("RELAY_PLANNER_DEM", default_dem)),
@@ -60,14 +61,15 @@ class AppConfig:
             basemap_path=Path(
                 os.environ.get("RELAY_PLANNER_BASEMAP", default_basemap)
             ),
+            roads_path=Path(os.environ.get("RELAY_PLANNER_ROADS", default_roads)),
             port=int(os.environ.get("RELAY_PLANNER_PORT", "63821")),
         )
 
     def validate(self) -> None:
         missing = [
             str(path)
-            for path in (self.dem_path, self.dsm_path, self.basemap_path)
-            if not path.is_file()
+            for path in (self.dem_path, self.dsm_path, self.basemap_path, self.roads_path)
+            if path is not None and not path.is_file()
         ]
         if missing:
             raise FileNotFoundError("필수 데이터 파일을 찾을 수 없습니다: " + ", ".join(missing))

@@ -1,7 +1,8 @@
 $ErrorActionPreference = 'Stop'
 
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$PythonExe = 'C:\Users\USER\Desktop\drone-paln\.tmp\task-036cd-local-offline-ui-integration\.venv\Scripts\python.exe'
+$PythonExe = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
+$SourceData = Join-Path $ProjectRoot 'data'
 $DistRoot = Join-Path $ProjectRoot 'dist'
 $BuildRoot = Join-Path $ProjectRoot 'build'
 $PackageName = 'InfantryRelayPlanner'
@@ -11,9 +12,15 @@ $PackageRoot = Join-Path $DistRoot $PackageName
 
 $DataRoot = Join-Path $PackageRoot 'data'
 New-Item -ItemType Directory -Path $DataRoot -Force | Out-Null
-Copy-Item -LiteralPath 'C:\Users\USER\Desktop\drone-paln\METADATA_MAP\DEM_PROCESSED\south_korea_dem_90m_epsg5179_alltiles.tif' -Destination $DataRoot -Force
-Copy-Item -LiteralPath 'C:\Users\USER\Desktop\drone-paln\METADATA_MAP\DSM_PROXY_GAP_FILLED_FROM_MCEE_WMS_2025\south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif' -Destination $DataRoot -Force
-Copy-Item -LiteralPath 'C:\Users\USER\Desktop\drone-paln\METADATA_MAP\BASEMAP\south-korea.pmtiles' -Destination $DataRoot -Force
+$DataFiles = @(
+    'south_korea_dem_90m_epsg5179_alltiles.tif',
+    'south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif',
+    'south-korea.pmtiles',
+    'south_korea_roads_epsg5179.npz'
+)
+foreach ($Name in $DataFiles) {
+    Copy-Item -LiteralPath (Join-Path $SourceData $Name) -Destination $DataRoot -Force
+}
 Get-ChildItem -LiteralPath (Join-Path $ProjectRoot 'packaging') -Filter '*.txt' | Copy-Item -Destination $PackageRoot -Force
 Get-ChildItem -LiteralPath (Join-Path $ProjectRoot 'packaging') -Filter '*.cmd' | Copy-Item -Destination $PackageRoot -Force
 
@@ -21,7 +28,8 @@ $HashTargets = @(
     (Join-Path $PackageRoot 'InfantryRelayPlanner.exe'),
     (Join-Path $DataRoot 'south_korea_dem_90m_epsg5179_alltiles.tif'),
     (Join-Path $DataRoot 'south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif'),
-    (Join-Path $DataRoot 'south-korea.pmtiles')
+    (Join-Path $DataRoot 'south-korea.pmtiles'),
+    (Join-Path $DataRoot 'south_korea_roads_epsg5179.npz')
 )
 $HashLines = foreach ($Target in $HashTargets) {
     $Hash = Get-FileHash -Algorithm SHA256 -LiteralPath $Target

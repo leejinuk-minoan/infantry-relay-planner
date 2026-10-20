@@ -1,8 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PythonCandidates = @(
-    'C:\Users\USER\Desktop\drone-paln\.tmp\task-036cd-local-offline-ui-integration\.venv\Scripts\python.exe',
-    'C:\Users\USER\Desktop\drone-paln\.tmp\task-036b-real-terrain-minimum-altitude-core\.venv-ci\Scripts\python.exe'
+    (Join-Path $ProjectRoot '.venv\Scripts\python.exe')
 )
 $PythonExe = $PythonCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $PythonExe) {

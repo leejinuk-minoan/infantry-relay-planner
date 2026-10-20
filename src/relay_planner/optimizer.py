@@ -11,6 +11,13 @@ import numpy as np
 from .config import AppConfig
 from .models import GeoPoint, ProjectedPoint, antenna_range
 from .propagation import INFRASTRUCTURE_DSM_CLEARANCE_M, evaluate_link
+from .roads import (
+    CLASS_FARM_TRACK,
+    CLASS_FOREST_TRACK,
+    CLASS_VEHICLE,
+    ROAD_TIERS_M,
+    RoadInfo,
+)
 from .terrain import TerrainData, TerrainWindow
 
 
@@ -22,6 +29,55 @@ EXTENDED_LOS_SEARCH_FACTOR = 2.0
 ROUTE_PHASE_WEIGHTS = {"front": 0.7, "middle": 1.0, "rear": 1.5}
 RF_ROUTE_SAMPLE_LIMIT = 120
 RF_CANDIDATE_SHORTLIST_LIMIT = 140
+# 도로 인근 우선안: distance tiers (5/10/20/30 m from the road edge) are
+# searched strictly in order; inside a tier the road class adds a bonus on the
+# same scale as RF utility (10,000 = one newly connected route sample).
+ROAD_CLASS_BONUS = {
+    CLASS_VEHICLE: 40_000.0,
+    CLASS_FOREST_TRACK: 20_000.0,
+    CLASS_FARM_TRACK: 0.0,
+}
+ROAD_STATION_SPACING_M = 90.0
+ROAD_CANDIDATES_PER_TIER = 2_500
+ROAD_CORRIDOR_M = 8_000.0
+# Beyond 30 m (fallback) every metre to the nearest road costs this much.
+ROAD_FALLBACK_PENALTY_PER_M = 20.0
+ROAD_FALLBACK_DISTANCE_CAP_M = 1_000.0
+# RF-verified shortlist batches per road tier (140 candidates each).
+ROAD_MAX_RF_BATCHES = 12
+
+
+ROAD_POLICY = {
+    "tiers_m": list(ROAD_TIERS_M),
+    "class_priority": ["차량도로(고속도로~서비스도로)", "임도", "농로"],
+    "distance_reference": "도로 가장자리(OSM 중심선 - 도로종류별 추정 반폭)",
+    "fallback": "30 m 이내 후보로 연결 불가 시 도로거리 패널티를 적용해 30 m 밖에서 선정",
+}
+
+
+@dataclass
+class RoadCandidates:
+    """Candidate set of the 도로 인근 우선안 with road attributes."""
+
+    x: np.ndarray
+    y: np.ndarray
+    dem: np.ndarray
+    dsm: np.ndarray
+    info: RoadInfo
+
+    @property
+    def tier(self) -> np.ndarray:
+        return self.info.tier
+
+    def tier_bonus(self) -> np.ndarray:
+        bonus = np.zeros(len(self.x), dtype=float)
+        for road_class, value in ROAD_CLASS_BONUS.items():
+            bonus[self.info.road_class == road_class] = value
+        return bonus
+
+    def fallback_bonus(self) -> np.ndarray:
+        distance = np.minimum(self.info.edge_distance_m, ROAD_FALLBACK_DISTANCE_CAP_M)
+        return self.tier_bonus() - distance * ROAD_FALLBACK_PENALTY_PER_M
 
 
 @dataclass
@@ -302,6 +358,7 @@ def _choose_connected_candidate(
     progress_weight: float,
     route_weights: np.ndarray,
     candidate_route_link_cache: dict[tuple[int, int, str], Any],
+    candidate_bonus: np.ndarray | None = None,
 ) -> tuple[int, str, str, Any] | None:
     radius = antenna_range(antenna)
     parent_distances = []
@@ -335,6 +392,8 @@ def _choose_connected_candidate(
         - nearest_route * progress_weight
         + normalized_elevation * elevation_weight
     )
+    if candidate_bonus is not None:
+        score = score + candidate_bonus
     score[~accessible] = -np.inf
     accessible_indices = np.flatnonzero(accessible)
     # Keep the inexpensive geometric screen, but include high terrain and
@@ -349,83 +408,249 @@ def _choose_connected_candidate(
     proximity_order = accessible_indices[
         np.argsort(nearest_route[accessible_indices])
     ][:20]
-    shortlist = np.unique(
-        np.concatenate((geometric_order, elevation_order, proximity_order))
-    )
-    if len(shortlist) > RF_CANDIDATE_SHORTLIST_LIMIT:
-        shortlist = shortlist[:RF_CANDIDATE_SHORTLIST_LIMIT]
+    if candidate_bonus is None:
+        shortlist = np.unique(
+            np.concatenate((geometric_order, elevation_order, proximity_order))
+        )
+        if len(shortlist) > RF_CANDIDATE_SHORTLIST_LIMIT:
+            shortlist = shortlist[:RF_CANDIDATE_SHORTLIST_LIMIT]
+        batches = [shortlist]
+    else:
+        # Road tiers: an empty result must mean "no site in this tier can
+        # join the network", not "the screen missed it".  Screens are merged
+        # in priority order and further batches of the geometric ranking are
+        # RF-verified as well.
+        class_order = accessible_indices[
+            np.lexsort((-cand_dem[accessible_indices], -candidate_bonus[accessible_indices]))
+        ][:30]
+        full_order = accessible_indices[np.argsort(score[accessible_indices])[::-1]]
+        ordered = np.concatenate(
+            (geometric_order, class_order, elevation_order, proximity_order, full_order)
+        )
+        _, first_seen = np.unique(ordered, return_index=True)
+        ordered = ordered[np.sort(first_seen)]
+        batches = [
+            ordered[start : start + RF_CANDIDATE_SHORTLIST_LIMIT]
+            for start in range(
+                0,
+                min(len(ordered), RF_CANDIDATE_SHORTLIST_LIMIT * ROAD_MAX_RF_BATCHES),
+                RF_CANDIDATE_SHORTLIST_LIMIT,
+            )
+        ]
     route_indices = _sample_uncovered_indices(uncovered)
     best: tuple[float, int, str, str, Any] | None = None
-    for candidate_index in shortlist:
-        if not np.isfinite(score[candidate_index]):
-            continue
-        candidate_point = ProjectedPoint(
-            float(cand_x[candidate_index]), float(cand_y[candidate_index])
-        )
-        parent_order = np.argsort(distance_matrix[:, candidate_index])
-        best_parent: tuple[float, str, str, Any] | None = None
-        for parent_index in parent_order[:5]:
-            if not eligible_matrix[parent_index, candidate_index]:
+    for batch in batches:
+        for candidate_index in batch:
+            if not np.isfinite(score[candidate_index]):
                 continue
-            parent_kind, parent_id, parent_point, parent_radius = network[parent_index]
-            link = evaluate_link(
-                terrain_window,
-                parent_point,
-                candidate_point,
-                start_height_agl_m=RELAY_HEIGHT_AGL_M,
-                end_height_agl_m=RELAY_HEIGHT_AGL_M,
-                nominal_range_m=min(radius, parent_radius),
-                frequency_hz=config.frequency_hz,
-                profile_spacing_m=config.profile_spacing_m,
-                effective_earth_radius_m=config.effective_earth_radius_m,
-                start_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
-                end_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
+            candidate_point = ProjectedPoint(
+                float(cand_x[candidate_index]), float(cand_y[candidate_index])
             )
-            if link.connected:
-                parent_quality = (
-                    50.0 * float(np.clip(link.normalized_margin_db, 0.0, 20.0))
-                    - 50.0 * link.diffraction_loss_db
+            parent_order = np.argsort(distance_matrix[:, candidate_index])
+            best_parent: tuple[float, str, str, Any] | None = None
+            for parent_index in parent_order[:5]:
+                if not eligible_matrix[parent_index, candidate_index]:
+                    continue
+                parent_kind, parent_id, parent_point, parent_radius = network[parent_index]
+                link = evaluate_link(
+                    terrain_window,
+                    parent_point,
+                    candidate_point,
+                    start_height_agl_m=RELAY_HEIGHT_AGL_M,
+                    end_height_agl_m=RELAY_HEIGHT_AGL_M,
+                    nominal_range_m=min(radius, parent_radius),
+                    frequency_hz=config.frequency_hz,
+                    profile_spacing_m=config.profile_spacing_m,
+                    effective_earth_radius_m=config.effective_earth_radius_m,
+                    start_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
+                    end_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
                 )
-                if best_parent is None or parent_quality > best_parent[0]:
-                    best_parent = (parent_quality, parent_kind, parent_id, link)
-        if best_parent is None:
-            continue
-        connected_weight, margin_utility, connected_count = (
-            _candidate_route_rf_utility(
-                terrain_window=terrain_window,
-                candidate_index=int(candidate_index),
-                candidate_point=candidate_point,
-                route_x=route_x,
-                route_y=route_y,
-                route_indices=route_indices,
-                route_weights=route_weights,
-                antenna=antenna,
-                config=config,
-                link_cache=candidate_route_link_cache,
+                if link.connected:
+                    parent_quality = (
+                        50.0 * float(np.clip(link.normalized_margin_db, 0.0, 20.0))
+                        - 50.0 * link.diffraction_loss_db
+                    )
+                    if best_parent is None or parent_quality > best_parent[0]:
+                        best_parent = (parent_quality, parent_kind, parent_id, link)
+            if best_parent is None:
+                continue
+            connected_weight, margin_utility, connected_count = (
+                _candidate_route_rf_utility(
+                    terrain_window=terrain_window,
+                    candidate_index=int(candidate_index),
+                    candidate_point=candidate_point,
+                    route_x=route_x,
+                    route_y=route_y,
+                    route_indices=route_indices,
+                    route_weights=route_weights,
+                    antenna=antenna,
+                    config=config,
+                    link_cache=candidate_route_link_cache,
+                )
             )
-        )
-        if connected_count == 0:
-            continue
-        # Actual newly connected weighted points dominate.  Margin, parent
-        # quality, elevation and proximity break near-ties in that order.
-        exact_score = (
-            connected_weight * 10_000.0
-            + margin_utility * 100.0
-            + best_parent[0]
-            + normalized_elevation[candidate_index] * elevation_weight
-            - nearest_route[candidate_index] * progress_weight * 0.05
-        )
-        if best is None or exact_score > best[0]:
-            best = (
-                exact_score,
-                int(candidate_index),
-                best_parent[1],
-                best_parent[2],
-                best_parent[3],
+            if connected_count == 0:
+                continue
+            # Actual newly connected weighted points dominate.  Margin, parent
+            # quality, elevation and proximity break near-ties in that order.
+            exact_score = (
+                connected_weight * 10_000.0
+                + margin_utility * 100.0
+                + best_parent[0]
+                + normalized_elevation[candidate_index] * elevation_weight
+                - nearest_route[candidate_index] * progress_weight * 0.05
             )
+            if candidate_bonus is not None:
+                exact_score += float(candidate_bonus[candidate_index])
+            if best is None or exact_score > best[0]:
+                best = (
+                    exact_score,
+                    int(candidate_index),
+                    best_parent[1],
+                    best_parent[2],
+                    best_parent[3],
+                )
+        # The original single shortlist ends here; road tiers verify every
+        # batch so the best roadside site wins, not the first usable one.
+        if best is not None and candidate_bonus is None:
+            break
     if best is None:
         return None
     return best[1], best[2], best[3], best[4]
+
+
+def _road_candidates(
+    terrain_window: TerrainWindow,
+    command: ProjectedPoint,
+    prepared: list[dict[str, Any]],
+    grid_candidates: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+) -> RoadCandidates:
+    """Roadside points at the 5/10/20/30 m tiers plus the regular grid.
+
+    Roadside stations follow every road within the same 8 km corridor used
+    for the grid candidates.  The grid points remain as the fallback set when
+    no roadside point inside 30 m can join the network.
+    """
+    grid_x, grid_y, grid_dem, grid_dsm = grid_candidates
+    corridor_x = [np.asarray([command.x])]
+    corridor_y = [np.asarray([command.y])]
+    for unit in prepared:
+        nearest = int(np.argmin((unit["x"] - command.x) ** 2 + (unit["y"] - command.y) ** 2))
+        reach = float(np.hypot(unit["x"][nearest] - command.x, unit["y"][nearest] - command.y))
+        fractions = np.linspace(0.0, 1.0, max(2, int(ceil(reach / 360.0)) + 1))
+        corridor_x.append(command.x + (unit["x"][nearest] - command.x) * fractions)
+        corridor_y.append(command.y + (unit["y"][nearest] - command.y) * fractions)
+        corridor_x.append(unit["x"][::4])
+        corridor_y.append(unit["y"][::4])
+    corridor_x_arr = np.concatenate(corridor_x)
+    corridor_y_arr = np.concatenate(corridor_y)
+
+    def inside_corridor(xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+        nearest = np.full(len(xs), np.inf)
+        for start in range(0, len(corridor_x_arr), 256):
+            end = start + 256
+            dx = xs[:, None] - corridor_x_arr[None, start:end]
+            dy = ys[:, None] - corridor_y_arr[None, start:end]
+            nearest = np.minimum(nearest, np.min(dx * dx + dy * dy, axis=1))
+        return nearest <= ROAD_CORRIDOR_M**2
+
+    roads = terrain_window.roads()
+    if roads is not None and len(roads):
+        side_x, side_y, _ = roads.roadside_candidates(
+            ROAD_STATION_SPACING_M, ROAD_CANDIDATES_PER_TIER, inside_corridor
+        )
+        side_dem, side_dsm, valid = terrain_window.sample_xy(side_x, side_y)
+        side_x, side_y = side_x[valid], side_y[valid]
+        side_dem, side_dsm = side_dem[valid], side_dsm[valid]
+    else:
+        side_x = side_y = side_dem = side_dsm = np.zeros(0)
+    xs = np.concatenate((side_x, grid_x))
+    ys = np.concatenate((side_y, grid_y))
+    dem = np.concatenate((side_dem, grid_dem))
+    dsm = np.concatenate((side_dsm, grid_dsm))
+    if roads is not None:
+        info = roads.nearest(xs, ys)
+    else:
+        info = RoadInfo(
+            np.full(len(xs), np.inf),
+            np.full(len(xs), np.inf),
+            np.zeros(len(xs), dtype=np.int8),
+            np.full(len(xs), "", dtype=object),
+        )
+    return RoadCandidates(xs, ys, dem, dsm, info)
+
+
+def _choose_road_candidate(
+    *,
+    terrain_window: TerrainWindow,
+    road_candidates: RoadCandidates,
+    used: np.ndarray,
+    route_x: np.ndarray,
+    route_y: np.ndarray,
+    uncovered: np.ndarray,
+    antenna: str,
+    network: list[tuple[str, str, ProjectedPoint, float]],
+    config: AppConfig,
+    elevation_weight: float,
+    progress_weight: float,
+    route_weights: np.ndarray,
+    link_caches: dict[int, dict[tuple[int, int, str], Any]],
+) -> tuple[int, str, str, Any] | None:
+    """Pick a relay site by road-edge distance tier first, then RF utility.
+
+    Tiers 5 m -> 10 m -> 20 m -> 30 m are tried strictly in order; the first
+    tier with any candidate that joins the network and connects new route
+    points wins.  Inside a tier the road class (차량도로 > 임도 > 농로) adds a
+    bonus to the RF score.  Only when no tier works is a site farther than
+    30 m chosen, penalised by its distance to the nearest road.
+    """
+    tiers = road_candidates.tier
+    class_bonus = road_candidates.tier_bonus()
+    attempts: list[tuple[int, np.ndarray]] = [
+        (tier, class_bonus) for tier in range(1, len(ROAD_TIERS_M) + 1)
+    ]
+    attempts.append((0, road_candidates.fallback_bonus()))
+    for tier, bonus in attempts:
+        subset = np.flatnonzero(tiers == tier)
+        if len(subset) == 0 or np.all(used[subset]):
+            continue
+        choice = _choose_connected_candidate(
+            terrain_window=terrain_window,
+            cand_x=road_candidates.x[subset],
+            cand_y=road_candidates.y[subset],
+            cand_dem=road_candidates.dem[subset],
+            used=used[subset],
+            route_x=route_x,
+            route_y=route_y,
+            uncovered=uncovered,
+            antenna=antenna,
+            network=network,
+            config=config,
+            elevation_weight=elevation_weight,
+            progress_weight=progress_weight,
+            route_weights=route_weights,
+            candidate_route_link_cache=link_caches.setdefault(tier, {}),
+            candidate_bonus=bonus[subset],
+        )
+        if choice is not None:
+            local_index, parent_kind, parent_id, parent_link = choice
+            return int(subset[local_index]), parent_kind, parent_id, parent_link
+    return None
+
+
+def _road_descriptions(
+    terrain: TerrainData, points: list[ProjectedPoint]
+) -> list[dict[str, Any] | None]:
+    """Nearest-road summary for output points (None when no road index)."""
+    if terrain.roads is None or not points:
+        return [None] * len(points)
+    xs = np.asarray([p.x for p in points], dtype=float)
+    ys = np.asarray([p.y for p in points], dtype=float)
+    pad = 1_500.0
+    segments = terrain.roads.segments(
+        float(xs.min()) - pad, float(ys.min()) - pad, float(xs.max()) + pad, float(ys.max()) + pad
+    )
+    info = segments.nearest(xs, ys)
+    return [info.describe(index) for index in range(len(points))]
 
 
 def _evaluate_route(
@@ -634,7 +859,8 @@ def _serialize_plan(
         )
     relay_items = []
     links = []
-    for placement in placements:
+    road_items = _road_descriptions(terrain, [placement.point for placement in placements])
+    for placement, road in zip(placements, road_items):
         geo = terrain.projected_to_geo(placement.point)
         relay_items.append(
             {
@@ -649,6 +875,7 @@ def _serialize_plan(
                 "parent_margin_db": round(placement.parent_link.normalized_margin_db, 2),
                 "parent_diffraction_db": round(placement.parent_link.diffraction_loss_db, 2),
                 "extended_los": placement.parent_link.reason == "connected_extended_los",
+                "road": road,
             }
         )
     relay_by_id = {p.relay_id: p for p in placements}
@@ -745,8 +972,15 @@ def _build_plan(
     progress_weight: float,
     route_weights: np.ndarray,
     candidate_route_link_cache: dict[tuple[int, int, str], Any],
+    road_candidates: RoadCandidates | None = None,
 ) -> tuple[dict[str, Any], list[Placement]]:
-    cand_x, cand_y, cand_dem, _ = candidate_data
+    if road_candidates is not None:
+        cand_x, cand_y, cand_dem = road_candidates.x, road_candidates.y, road_candidates.dem
+        # Candidate indices differ from the shared grid set, so each road
+        # tier keeps its own link cache.
+        road_link_caches: dict[int, dict[tuple[int, int, str], Any]] = {}
+    else:
+        cand_x, cand_y, cand_dem, _ = candidate_data
     used = np.zeros(len(cand_x), dtype=bool)
     direct_connected, _, _ = _evaluate_route(
         terrain_window,
@@ -767,23 +1001,40 @@ def _build_plan(
     for relay_id, antenna in sorted_specs:
         if not np.any(uncovered):
             break
-        choice = _choose_connected_candidate(
-            terrain_window=terrain_window,
-            cand_x=cand_x,
-            cand_y=cand_y,
-            cand_dem=cand_dem,
-            used=used,
-            route_x=route_x,
-            route_y=route_y,
-            uncovered=uncovered,
-            antenna=antenna,
-            network=network,
-            config=config,
-            elevation_weight=elevation_weight,
-            progress_weight=progress_weight,
-            route_weights=route_weights,
-            candidate_route_link_cache=candidate_route_link_cache,
-        )
+        if road_candidates is not None:
+            choice = _choose_road_candidate(
+                terrain_window=terrain_window,
+                road_candidates=road_candidates,
+                used=used,
+                route_x=route_x,
+                route_y=route_y,
+                uncovered=uncovered,
+                antenna=antenna,
+                network=network,
+                config=config,
+                elevation_weight=elevation_weight,
+                progress_weight=progress_weight,
+                route_weights=route_weights,
+                link_caches=road_link_caches,
+            )
+        else:
+            choice = _choose_connected_candidate(
+                terrain_window=terrain_window,
+                cand_x=cand_x,
+                cand_y=cand_y,
+                cand_dem=cand_dem,
+                used=used,
+                route_x=route_x,
+                route_y=route_y,
+                uncovered=uncovered,
+                antenna=antenna,
+                network=network,
+                config=config,
+                elevation_weight=elevation_weight,
+                progress_weight=progress_weight,
+                route_weights=route_weights,
+                candidate_route_link_cache=candidate_route_link_cache,
+            )
         if choice is None:
             continue
         candidate_index, parent_kind, parent_id, parent_link = choice
@@ -1085,13 +1336,14 @@ def analyze_mission(
     uniform_route_weights = np.ones(len(route_x), dtype=float)
     phased_route_weights = _route_phase_weights(unit_slices, len(route_x))
     variants = [
-        ("terrain", "고지대 우선안", 8.0, 0.8, uniform_route_weights),
+        ("road", "도로 인근 우선안", 1.0, 1.0, uniform_route_weights),
         ("optimal", "최적 연결안", 1.0, 1.0, uniform_route_weights),
         ("mid_rear", "중/후반 기동로 중심안", 1.0, 1.0, phased_route_weights),
     ]
     plans: list[dict[str, Any]] = []
     placements_by_plan: dict[str, list[Placement]] = {}
     candidate_route_link_cache: dict[tuple[int, int, str], Any] = {}
+    road_candidates = _road_candidates(terrain_window, command, prepared, candidate_data)
     for plan_id, name, elevation_weight, progress_weight, route_weights in variants:
         plan, placements = _build_plan(
             plan_id=plan_id,
@@ -1111,7 +1363,10 @@ def analyze_mission(
             progress_weight=progress_weight,
             route_weights=route_weights,
             candidate_route_link_cache=candidate_route_link_cache,
+            road_candidates=road_candidates if plan_id == "road" else None,
         )
+        if plan_id == "road":
+            plan["road_policy"] = dict(ROAD_POLICY)
         if plan_id == "mid_rear":
             plan["route_phase_weights"] = dict(ROUTE_PHASE_WEIGHTS)
         plans.append(plan)
@@ -1149,6 +1404,7 @@ def analyze_mission(
         "route_elapsed_s": round(max(float(unit["cumulative"][-1]) for unit in prepared) / WALKING_SPEED_M_S, 1),
         "route_nodata_points": int(np.count_nonzero(~route_valid)),
         "candidate_count": len(candidate_data[0]),
+        "road_candidate_count": len(road_candidates.x),
         "plans": plans,
         "best_plan_id": best["id"],
         "relocation_required": not best["success"],
@@ -1322,6 +1578,7 @@ def reanalyze_manual_relays(
                 "parent_diffraction_db": None,
                 "extended_los": False,
                 "network_connected": False,
+                "road": _road_descriptions(terrain, [terrain.geo_to_projected(geo)])[0],
             }
         else:
             item["network_connected"] = True
@@ -1330,5 +1587,7 @@ def reanalyze_manual_relays(
     plan["disconnected_relay_ids"] = [item["id"] for item in all_items if not item["network_connected"]]
     if plan_id == "mid_rear":
         plan["route_phase_weights"] = dict(ROUTE_PHASE_WEIGHTS)
+    if plan_id == "road":
+        plan["road_policy"] = dict(ROAD_POLICY)
     plan["manually_adjusted"] = True
     return plan

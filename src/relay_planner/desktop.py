@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+import time
 import traceback
 from urllib.request import urlopen
 import webbrowser
@@ -56,6 +57,16 @@ def _running_instance(url: str) -> bool:
         return False
 
 
+def _open_when_ready(url: str, timeout_s: float = 60.0) -> None:
+    """Open the browser once the server answers (data loading takes a moment)."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if _running_instance(url):
+            break
+        time.sleep(0.3)
+    webbrowser.open(url)
+
+
 def main() -> None:
     try:
         _append_startup_log("launcher_started")
@@ -74,7 +85,7 @@ def main() -> None:
         config.validate()
         _append_startup_log("data_validated")
         if open_browser:
-            threading.Timer(0.8, webbrowser.open, args=(url,)).start()
+            threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
         _append_startup_log("server_starting")
         run_server(config)
     except Exception as exc:

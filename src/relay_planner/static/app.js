@@ -136,6 +136,17 @@
     return `T+${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
   }
 
+  function roadText(road) {
+    if (!road) return "도로정보 없음";
+    if (road.edge_distance_m === null) return road.class_name;
+    const tier = road.tier_m ? `${road.tier_m} m 이내` : "30 m 초과";
+    return `도로 가장자리 ${road.edge_distance_m} m (${tier}) · ${road.class_name}/${road.kind_name}`;
+  }
+
+  function roadsideCount(plan) {
+    return plan.relays.filter((relay) => relay.road && relay.road.tier_m).length;
+  }
+
   function refresh() {
     const unit = activeUnit();
     const route = unit.route;
@@ -200,7 +211,7 @@
     $("#plan-cards").innerHTML = result.plans.map((item) => `
       <button class="plan-card ${item.id === plan.id ? "active" : ""}" data-plan-id="${item.id}">
         <header><strong>${item.name}</strong><span class="badge ${item.success ? "success" : "fail"}">${item.success ? "성공" : "실패"}</span></header>
-        <small>연결 ${item.connected_percent}% · 중/후반 ${item.mid_rear_connected_percent ?? "-"}% · 최장 음영 ${(item.longest_gap_m / 1000).toFixed(2)} km · 중계소 ${item.relays.length}개</small>
+        <small>연결 ${item.connected_percent}% · 중/후반 ${item.mid_rear_connected_percent ?? "-"}% · 최장 음영 ${(item.longest_gap_m / 1000).toFixed(2)} km · 중계소 ${item.relays.length}개${item.id === "road" ? ` · 도로 30 m 이내 ${roadsideCount(item)}/${item.relays.length}` : ""}</small>
       </button>`).join("");
     $("#result-metrics").innerHTML = [
       ["연결 분석점", `${plan.connected_points} / ${plan.analysis_points}`],
@@ -216,7 +227,7 @@
       <span class="badge ${unit.success ? "success" : "fail"}">${unit.connected_percent}%</span>
       <small>${unit.connected_points}/${unit.analysis_points}점 · 전/중/후 ${unit.phases?.front?.connected_percent ?? "-"}/${unit.phases?.middle?.connected_percent ?? "-"}/${unit.phases?.rear?.connected_percent ?? "-"}% · 음영 ${(unit.total_gap_m / 1000).toFixed(2)} km</small></div>`).join("");
     $("#result-relays").innerHTML = plan.relays.length ? plan.relays.map((relay) => `
-      <div class="result-item ${relay.network_connected === false ? "danger" : ""}" data-relay-id="${relay.id}"><strong>${relay.id} · ${relay.antenna === "long" ? "롱" : "숏"} 안테나${relay.extended_los ? " · 장거리 LOS" : ""}</strong><br>${relay.mgrs}<br>${relay.network_connected === false ? "지휘소 연결경로 없음" : `${relay.parent_id} 연결 · 여유 ${relay.parent_margin_db} dB · 회절 ${relay.parent_diffraction_db} dB`}<br><small>드래그: 위치 조정 · 클릭: 중계범위 격자</small></div>`).join("") : "<div class='empty-state'>연결 가능한 중계소 배치를 찾지 못했습니다.</div>";
+      <div class="result-item ${relay.network_connected === false ? "danger" : ""}" data-relay-id="${relay.id}"><strong>${relay.id} · ${relay.antenna === "long" ? "롱" : "숏"} 안테나${relay.extended_los ? " · 장거리 LOS" : ""}</strong><br>${relay.mgrs}<br>${relay.network_connected === false ? "지휘소 연결경로 없음" : `${relay.parent_id} 연결 · 여유 ${relay.parent_margin_db} dB · 회절 ${relay.parent_diffraction_db} dB`}<br>${roadText(relay.road)}<br><small>드래그: 위치 조정 · 클릭: 중계범위 격자</small></div>`).join("") : "<div class='empty-state'>연결 가능한 중계소 배치를 찾지 못했습니다.</div>";
     $("#gap-list").innerHTML = plan.gaps.length ? plan.gaps.map((gap) => `
       <div class="result-item danger" data-gap-id="${gap.id}"><strong>${gap.id} · ${gap.unit_name} 기동로 수정 검토</strong><br>${gap.start_mgrs} → ${gap.end_mgrs}<br>${(gap.distance_m / 1000).toFixed(2)} km · ${formatElapsed(gap.entry_elapsed_s)}~${formatElapsed(gap.exit_elapsed_s)} · 음영 ${Math.round(gap.duration_s / 60)}분<br>${gap.cause}</div>`).join("") : "<div class='info-card'>예상 음영구간이 없습니다.</div>";
     window.RelayMap.showPlan(plan, state.command, result.relocation);
@@ -402,9 +413,12 @@
   function exportCsv() {
     const plan = selectedPlan();
     if (!plan) return;
-    const rows = [["구분", "ID", "MGRS_시작", "MGRS_종료", "안테나", "거리_m", "연결률_pct", "원인"]];
-    plan.relays.forEach((relay) => rows.push(["중계소", relay.id, relay.mgrs, "", relay.antenna, "", plan.connected_percent, ""]));
-    plan.gaps.forEach((gap) => rows.push(["음영구간", gap.id, gap.start_mgrs, gap.end_mgrs, "", gap.distance_m, plan.connected_percent, gap.cause]));
+    const rows = [["구분", "ID", "MGRS_시작", "MGRS_종료", "안테나", "거리_m", "연결률_pct", "원인", "도로가장자리거리_m", "도로구분", "도로종류"]];
+    plan.relays.forEach((relay) => {
+      const road = relay.road || {};
+      rows.push(["중계소", relay.id, relay.mgrs, "", relay.antenna, "", plan.connected_percent, "", road.edge_distance_m ?? "", road.class_name ?? "", road.kind_name ?? ""]);
+    });
+    plan.gaps.forEach((gap) => rows.push(["음영구간", gap.id, gap.start_mgrs, gap.end_mgrs, "", gap.distance_m, plan.connected_percent, gap.cause, "", "", ""]));
     download("relay-analysis.csv", "\ufeff" + rows.map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(",")).join("\r\n"), "text/csv;charset=utf-8");
   }
 
