@@ -227,9 +227,15 @@ class RelayPlannerHandler(BaseHTTPRequestHandler):
     SYSTEM_MARGIN_LIMIT_DB = 60.0
 
     def _config(self, payload: dict[str, Any]) -> AppConfig:
-        """Server config with the request's equipment reserve (-60~+60 dB)."""
+        """Server config with the request's equipment reserve (-60~+60 dB).
+
+        A request without a value uses the configured default.
+        """
+        raw = payload.get("system_margin_db")
+        if raw is None:
+            raw = self.server.config.system_margin_db
         try:
-            margin = float(payload.get("system_margin_db", 0.0) or 0.0)
+            margin = float(raw)
         except (TypeError, ValueError) as exc:
             raise ValueError("장비 여유는 숫자(dB)여야 합니다.") from exc
         limit = self.SYSTEM_MARGIN_LIMIT_DB

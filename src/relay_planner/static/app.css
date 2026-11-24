@@ -96,6 +96,16 @@ button.danger-ghost { color: #c33e3e; background: #fff; border-color: #edcaca; }
 .point-list li { display: grid; grid-template-columns: 33px 1fr 26px; align-items: center; border-bottom: 1px solid #edf0f2; min-height: 39px; font-size: 10px; }
 .point-id { font-weight: 800; color: #3267bd; }
 .point-list button { border: 0; background: none; color: #ba4545; }
+.point-list li[data-edit-point] { cursor: pointer; }
+.point-list li[data-edit-point]:hover { background: #f3f7fc; }
+.point-list li.editing { grid-template-columns: 33px 1fr; row-gap: 4px; padding: 7px 0; background: #f3f7fc; }
+.point-edit { display: grid; grid-template-columns: 1fr 48px 48px; gap: 5px; }
+.point-edit input { min-width: 0; font-size: 11px; }
+.point-list .point-edit button { border: 1px solid #ccd7de; border-radius: 4px; font-size: 10px; }
+.point-list .point-edit button.primary { border-color: var(--blue); background: var(--blue); color: white; }
+.point-list .point-edit button.secondary { background: white; color: #405460; }
+.point-edit-note { grid-column: 2; color: #6d7a84; font-size: 10px; }
+.point-edit-note.error { color: #ba4545; }
 .unit-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0; }
 .unit-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 31px; padding: 0 8px; border: 1px solid #ccd7de; border-radius: 4px; background: white; color: #405460; font-size: 10px; }
 .unit-chip.active { border-color: var(--blue); background: #edf4ff; color: #215bbd; font-weight: 700; }

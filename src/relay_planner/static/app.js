@@ -2,16 +2,22 @@
 
 (function installApp() {
   const STORAGE_KEY = "relay-planner-autosave-v2";
+  // Equipment reserve fitted to the 1st field test (2026-11-24, 80 links).
+  // Projects saved before this calibration carry no basis tag and are moved
+  // to the calibrated default on load.
+  const DEFAULT_SYSTEM_MARGIN_DB = 13.9;
+  const MARGIN_BASIS = "field-1st-2026-11-24";
   const state = {
     command: null,
     commandAntenna: "long",
     units: [{id: "U1", name: "1부대", route: []}],
     activeUnitId: "U1",
     relayAntennas: ["long", "long", "long"],
-    systemMarginDb: 0,
+    systemMarginDb: DEFAULT_SYSTEM_MARGIN_DB,
     result: null,
     selectedPlanId: null,
     mode: "none",
+    editPoint: null,
   };
   const $ = (selector) => document.querySelector(selector);
   const $$ = (selector) => Array.from(document.querySelectorAll(selector));
@@ -164,7 +170,7 @@
     $("#route-summary").innerHTML = route.length < 2
       ? "최소 2개 점이 필요합니다."
       : `${unit.name} 도상거리 <strong>${(distance / 1000).toFixed(2)} km</strong><br>4 km/h 기준 예상시간 <strong>${formatElapsed(distance / (4000 / 3600))}</strong>`;
-    $("#route-list").innerHTML = route.map((point, index) => `<li><span class="point-id">P${String(index + 1).padStart(2, "0")}</span><span>${point.mgrs}</span><button data-delete-point="${index}" title="삭제">×</button></li>`).join("");
+    renderRouteList(unit);
     $("#unit-list").innerHTML = state.units.map((item, index) => `
       <button class="unit-chip ${item.id === state.activeUnitId ? "active" : ""}" data-unit-id="${item.id}">
         <i style="background:${["#1f6feb", "#8b5cf6", "#e07a1f", "#d13f73", "#15935f"][index]}"></i>
@@ -184,6 +190,82 @@
     }
     renderRelayInputs();
     saveAutosave();
+  }
+
+  const pointLabel = (index) => `P${String(index + 1).padStart(2, "0")}`;
+  const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (ch) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[ch]));
+
+  function renderRouteList(unit) {
+    const edit = state.editPoint && state.editPoint.unitId === unit.id && state.editPoint.index < unit.route.length ? state.editPoint : null;
+    $("#route-list").innerHTML = unit.route.map((point, index) => {
+      if (edit && edit.index === index) {
+        return `<li class="editing">
+          <span class="point-id">${pointLabel(index)}</span>
+          <form class="point-edit" data-edit-form="${index}">
+            <input id="point-edit-input" value="${escapeHtml(edit.draft)}" aria-label="${pointLabel(index)} MGRS 좌표" autocomplete="off" spellcheck="false">
+            <button type="submit" class="primary">적용</button>
+            <button type="button" class="secondary" data-cancel-edit>취소</button>
+          </form>
+          <small class="point-edit-note${edit.error ? " error" : ""}">${edit.error ? escapeHtml(edit.error) : `현재 ${point.mgrs} · Enter 적용 · Esc 취소`}</small>
+        </li>`;
+      }
+      return `<li data-edit-point="${index}" title="클릭: 좌표 수정"><span class="point-id">${pointLabel(index)}</span><span>${point.mgrs}</span><button data-delete-point="${index}" title="삭제">×</button></li>`;
+    }).join("");
+    if (edit) {
+      const input = $("#point-edit-input");
+      if (input && document.activeElement !== input) {
+        input.focus();
+        if (!edit.selected) { input.select(); edit.selected = true; } else input.setSelectionRange(input.value.length, input.value.length);
+      }
+    }
+  }
+
+  function startPointEdit(index) {
+    const point = activeRoute()[index];
+    if (!point) return;
+    state.editPoint = {unitId: state.activeUnitId, index, draft: point.mgrs, error: ""};
+    refresh();
+  }
+
+  function cancelPointEdit() {
+    if (!state.editPoint) return;
+    state.editPoint = null;
+    refresh();
+  }
+
+  // Full MGRS, or the 100 km square + digits ("DG 30123 95051"), or digits
+  // only ("30123 95051") — the missing prefix comes from the current point.
+  function completeMgrs(text, current) {
+    const value = String(text).toUpperCase().replace(/\s+/g, "");
+    const prefix = String(current || "").toUpperCase().match(/^(\d{1,2}[C-HJ-NP-X])([A-HJ-NP-Z]{2})/);
+    if (prefix && /^\d+$/.test(value)) return prefix[1] + prefix[2] + value;
+    if (prefix && /^[A-HJ-NP-Z]{2}\d+$/.test(value)) return prefix[1] + value;
+    return value;
+  }
+
+  async function submitPointEdit(index) {
+    const edit = state.editPoint;
+    const unit = state.units.find((item) => item.id === edit?.unitId);
+    if (!edit || !unit || !unit.route[index]) return cancelPointEdit();
+    const input = $("#point-edit-input");
+    edit.draft = input ? input.value : edit.draft;
+    const previous = unit.route[index];
+    try {
+      const target = await api("/api/mgrs", {mgrs: completeMgrs(edit.draft, previous.mgrs)});
+      const point = await samplePoint({lng: target.lon, lat: target.lat});
+      unit.route[index] = point;
+      state.editPoint = null;
+      invalidateResult();
+      refresh();
+      window.RelayMap.zoomTo([point.lon, point.lat]);
+      toast(`${unit.name} ${pointLabel(index)} 좌표를 ${point.mgrs}(으)로 수정했습니다.`);
+    } catch (error) {
+      unit.route[index] = previous;
+      if (state.editPoint === edit) {
+        edit.error = error.message;
+        refresh();
+      } else toast(error.message, true);
+    }
   }
 
   function renderRelayInputs() {
@@ -453,7 +535,7 @@
   }
 
   function projectPayload() {
-    return {schema_version: 2, command: state.command, command_antenna: state.commandAntenna, units: state.units, relay_antennas: state.relayAntennas, system_margin_db: state.systemMarginDb};
+    return {schema_version: 2, command: state.command, command_antenna: state.commandAntenna, units: state.units, relay_antennas: state.relayAntennas, system_margin_db: state.systemMarginDb, system_margin_basis: MARGIN_BASIS};
   }
 
   function saveAutosave() {
@@ -471,7 +553,17 @@
     state.activeUnitId = state.units[0].id;
     state.relayAntennas = Array.isArray(payload.relay_antennas) ? payload.relay_antennas.slice(0, 20) : ["long", "long", "long"];
     if (!state.relayAntennas.length) state.relayAntennas = ["long"];
-    state.systemMarginDb = normalizeMargin(payload.system_margin_db ?? 0);
+    state.editPoint = null;
+    let marginNotice = "";
+    if (payload.system_margin_basis === MARGIN_BASIS) {
+      state.systemMarginDb = normalizeMargin(payload.system_margin_db ?? DEFAULT_SYSTEM_MARGIN_DB);
+    } else {
+      const previous = normalizeMargin(payload.system_margin_db ?? 0);
+      state.systemMarginDb = DEFAULT_SYSTEM_MARGIN_DB;
+      if (Math.abs(previous - DEFAULT_SYSTEM_MARGIN_DB) > 1e-9) {
+        marginNotice = `장비 여유를 1차 실측 보정값 ${signedDb(DEFAULT_SYSTEM_MARGIN_DB)}로 맞췄습니다 (이전 ${signedDb(previous)}).`;
+      }
+    }
     renderSettings();
     $("#command-antenna").value = state.commandAntenna;
     $("#command-mgrs").value = state.command ? state.command.mgrs : "";
@@ -482,6 +574,7 @@
       $("#analysis-status").className = "status-chip";
     }
     window.RelayMap.fitInputs();
+    if (marginNotice) toast(marginNotice);
   }
 
   function download(name, content, type) {
@@ -517,7 +610,7 @@
     $("#unit-list").addEventListener("click", (event) => {
       const button = event.target.closest("[data-unit-id]");
       if (!button) return;
-      state.activeUnitId = button.dataset.unitId; setMode("none"); refresh();
+      state.activeUnitId = button.dataset.unitId; state.editPoint = null; setMode("none"); refresh();
     });
     $("#add-unit").addEventListener("click", () => {
       if (state.units.length >= 5) return;
@@ -537,8 +630,29 @@
     $("#fit-map").addEventListener("click", () => window.RelayMap.fitInputs());
     $("#route-list").addEventListener("click", (event) => {
       const button = event.target.closest("[data-delete-point]");
-      if (!button) return;
-      activeRoute().splice(Number(button.dataset.deletePoint), 1); invalidateResult(); refresh();
+      if (button) {
+        state.editPoint = null;
+        activeRoute().splice(Number(button.dataset.deletePoint), 1); invalidateResult(); refresh();
+        return;
+      }
+      if (event.target.closest("[data-cancel-edit]")) return cancelPointEdit();
+      const row = event.target.closest("[data-edit-point]");
+      if (row) startPointEdit(Number(row.dataset.editPoint));
+    });
+    $("#route-list").addEventListener("submit", (event) => {
+      const form = event.target.closest("[data-edit-form]");
+      if (!form) return;
+      event.preventDefault();
+      submitPointEdit(Number(form.dataset.editForm));
+    });
+    $("#route-list").addEventListener("input", (event) => {
+      if (event.target.id !== "point-edit-input" || !state.editPoint) return;
+      state.editPoint.draft = event.target.value;
+      if (state.editPoint.error) {
+        state.editPoint.error = "";
+        const note = $(".point-edit-note");
+        if (note) { note.classList.remove("error"); note.textContent = "Enter 적용 · Esc 취소"; }
+      }
     });
     $("#relay-count").addEventListener("input", (event) => {
       const count = Number(event.target.value);
@@ -564,6 +678,7 @@
     $("#system-margin").addEventListener("keydown", (event) => { if (event.key === "Enter") setSystemMargin(event.target.value); });
     $("#apply-settings").addEventListener("click", () => setSystemMargin($("#system-margin").value));
     $("#system-margin-range").addEventListener("input", (event) => setSystemMargin(event.target.value));
+    $("#reset-margin").addEventListener("click", () => setSystemMargin(DEFAULT_SYSTEM_MARGIN_DB));
     $("#settings-rerun").addEventListener("click", () => {
       setSystemMargin($("#system-margin").value);
       switchTab("results");
@@ -580,6 +695,7 @@
       if (event.key !== "Escape") return;
       hideRelayMenu();
       closeRelayMoveDialog();
+      cancelPointEdit();
     });
     $("#relay-move-form").addEventListener("submit", submitRelayMove);
     $("#relay-move-cancel").addEventListener("click", closeRelayMoveDialog);
@@ -612,7 +728,8 @@
       state.activeUnitId = "U1";
       state.relayAntennas = ["long", "long", "long"];
       state.commandAntenna = "long";
-      state.systemMarginDb = 0;
+      state.systemMarginDb = DEFAULT_SYSTEM_MARGIN_DB;
+      state.editPoint = null;
       renderSettings();
       $("#command-mgrs").value = "";
       invalidateResult();
