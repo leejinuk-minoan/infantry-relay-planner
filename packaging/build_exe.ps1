@@ -19,7 +19,14 @@ $DataFiles = @(
     'south_korea_roads_epsg5179.npz'
 )
 foreach ($Name in $DataFiles) {
-    Copy-Item -LiteralPath (Join-Path $SourceData $Name) -Destination $DataRoot -Force
+    # Hard links share disk space with the project data; copy only if linking fails.
+    $Target = Join-Path $DataRoot $Name
+    if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Force }
+    try {
+        New-Item -ItemType HardLink -Path $Target -Target (Join-Path $SourceData $Name) -ErrorAction Stop | Out-Null
+    } catch {
+        Copy-Item -LiteralPath (Join-Path $SourceData $Name) -Destination $Target -Force
+    }
 }
 Get-ChildItem -LiteralPath (Join-Path $ProjectRoot 'packaging') -Filter '*.txt' | Copy-Item -Destination $PackageRoot -Force
 Get-ChildItem -LiteralPath (Join-Path $ProjectRoot 'packaging') -Filter '*.cmd' | Copy-Item -Destination $PackageRoot -Force

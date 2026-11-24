@@ -42,10 +42,17 @@ Drone Planner의 전국 DEM·휴리스틱 DSM·오프라인 배경지도를 읽�
 
 ## 개발 환경
 
-이 프로젝트 전용 가상환경 `.venv`(Python 3.11)를 사용합니다. 다른 프로젝트의 환경은 사용하지 않습니다.
+이 프로젝트 전용 가상환경 `.venv`(Python 3.11)를 사용합니다. 다른 프로젝트의 가상환경에 패키지를 설치하거나 수정하지 않습니다.
 데이터 파일은 `data` 폴더에 둡니다(`south_korea_dem_90m_epsg5179_alltiles.tif`,
 `south_korea_temporary_dsm_gap_filled_90m_epsg5179.tif`, `south-korea.pmtiles`,
 `south_korea_roads_epsg5179.npz`).
+
+디스크 절약을 위해 로컬 자원을 공유합니다.
+
+- `data`의 DEM·DSM·배경지도 3개는 `drone-paln\METADATA_MAP` 원본의 하드링크입니다(추가 용량 없음). 한쪽 폴더를 지워도 다른 쪽 파일은 남지만, 파일 내용을 제자리에서 수정하면 양쪽이 함께 바뀝니다.
+- `.venv` 패키지는 uv 하드링크로 drone-paln 가상환경과 같은 파일을 공유합니다.
+- `.venv`의 기반 Python 3.11은 `drone-paln\.tmp\task-036a-real-terrain-minimum-altitude-contract\.uv-python`에 있습니다. 그 폴더를 정리하면 `.venv`(개발·테스트·빌드)를 다시 만들어야 합니다. 배포 exe는 Python을 포함하므로 영향이 없습니다.
+- 배포판 빌드(`packaging/build_exe.ps1`)는 `dist\…\data`에 복사 대신 하드링크를 만듭니다.
 
 도로 색인(`south_korea_roads_epsg5179.npz`)은 배경지도에서 QGIS 내장 Python(GDAL PMTiles 드라이버)으로 생성합니다.
 
