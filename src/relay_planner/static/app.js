@@ -8,6 +8,7 @@
     units: [{id: "U1", name: "1부대", route: []}],
     activeUnitId: "U1",
     relayAntennas: ["long", "long", "long"],
+    systemMarginDb: 0,
     result: null,
     selectedPlanId: null,
     mode: "none",
@@ -107,6 +108,7 @@
     $("#relocation-content").textContent = "입력 변경으로 이전 결과가 만료되었습니다.";
     $("#analysis-status").textContent = "재분석 필요";
     saveAutosave();
+    renderSettings();
   }
 
   function switchTab(name) {
@@ -227,9 +229,7 @@
       <span class="badge ${unit.success ? "success" : "fail"}">${unit.connected_percent}%</span>
       <small>${unit.connected_points}/${unit.analysis_points}점 · 전/중/후 ${unit.phases?.front?.connected_percent ?? "-"}/${unit.phases?.middle?.connected_percent ?? "-"}/${unit.phases?.rear?.connected_percent ?? "-"}% · 음영 ${(unit.total_gap_m / 1000).toFixed(2)} km</small></div>`).join("");
     $("#result-relays").innerHTML = plan.relays.length ? plan.relays.map((relay) => `
-      <div class="result-item ${relay.network_connected === false ? "danger" : ""}" data-relay-id="${relay.id}"><strong>${relay.id} · ${relay.antenna === "long" ? "롱" : "숏"} 안테나${relay.extended_los ? " · 장거리 LOS" : ""}</strong><br>${relay.mgrs}<br>${relay.network_connected === false ? "지휘소 연결경로 없음" : `${relay.parent_id} 연결 · 여유 ${relay.parent_margin_db} dB · 회절 ${relay.parent_diffraction_db} dB`}<br>${roadText(relay.road)}
-      <form class="inline-form relay-mgrs-form" data-relay-mgrs="${relay.id}"><input name="mgrs" maxlength="17" value="${relay.mgrs}" aria-label="${relay.id} MGRS 좌표"><button class="secondary" type="submit">이동</button></form>
-      <small>MGRS 입력 또는 드래그: 위치 조정 후 재분석 · 클릭: 중계범위 격자</small></div>`).join("") : "<div class='empty-state'>연결 가능한 중계소 배치를 찾지 못했습니다.</div>";
+      <div class="result-item ${relay.network_connected === false ? "danger" : ""}" data-relay-id="${relay.id}"><strong>${relay.id} · ${relay.antenna === "long" ? "롱" : "숏"} 안테나${relay.extended_los ? " · 장거리 LOS" : ""}</strong><br>${relay.mgrs}<br>${relay.network_connected === false ? "지휘소 연결경로 없음" : `${relay.parent_id} 연결 · 여유 ${relay.parent_margin_db} dB · 회절 ${relay.parent_diffraction_db} dB`}<br>${roadText(relay.road)}<br><small>지도에서 드래그 또는 우클릭 → 중계소 위치이동 · 클릭: 중계범위 격자</small></div>`).join("") : "<div class='empty-state'>연결 가능한 중계소 배치를 찾지 못했습니다.</div>";
     $("#gap-list").innerHTML = plan.gaps.length ? plan.gaps.map((gap) => `
       <div class="result-item danger" data-gap-id="${gap.id}"><strong>${gap.id} · ${gap.unit_name} 기동로 수정 검토</strong><br>${gap.start_mgrs} → ${gap.end_mgrs}<br>${(gap.distance_m / 1000).toFixed(2)} km · ${formatElapsed(gap.entry_elapsed_s)}~${formatElapsed(gap.exit_elapsed_s)} · 음영 ${Math.round(gap.duration_s / 60)}분<br>${gap.cause}</div>`).join("") : "<div class='info-card'>예상 음영구간이 없습니다.</div>";
     window.RelayMap.showPlan(plan, state.command, result.relocation);
@@ -271,8 +271,11 @@
         command_antenna: state.commandAntenna,
         units: state.units.map((unit) => ({id: unit.id, name: unit.name, route: unit.route.map(({lon, lat}) => ({lon, lat}))})),
         relay_antennas: state.relayAntennas,
+        system_margin_db: state.systemMarginDb,
       });
+      state.result.system_margin_db = state.systemMarginDb;
       state.selectedPlanId = state.result.best_plan_id;
+      renderSettings();
       renderResults();
       toast("고정배치와 이동배치 분석을 완료했습니다.");
     } catch (error) {
@@ -290,10 +293,10 @@
     popup.classList.remove("hidden");
     popup.innerHTML = `<strong>${relay.id} 통신망 분석 중</strong><br>보병 단말 DEM +2 m 기준`;
     try {
-      const coverage = await api("/api/coverage", {relay: {lon: relay.lon, lat: relay.lat}, antenna: relay.antenna});
+      const coverage = await api("/api/coverage", {relay: {lon: relay.lon, lat: relay.lat}, antenna: relay.antenna, system_margin_db: state.systemMarginDb});
       window.RelayMap.showCoverage(coverage.geojson, coverage.extended_geojson);
       popup.innerHTML = `<button class="map-info-close" title="닫기">×</button><strong>${relay.id} 통신망 · ${relay.antenna === "long" ? "롱" : "숏"} 안테나</strong><br>
-        <span>격자 ${coverage.grid_spacing_m} m · 보병 DEM +2 m · 명목거리 ${coverage.relay.range_m / 1000} km 내 연결 ${coverage.connected_percent}%</span>
+        <span>격자 ${coverage.grid_spacing_m} m · 보병 DEM +2 m · 장비 여유 ${Number(coverage.system_margin_db || 0).toFixed(1)} dB · 명목거리 ${coverage.relay.range_m / 1000} km 내 연결 ${coverage.connected_percent}%</span>
         <div class="coverage-legend"><i class="very-good"></i>초록 ≥6 dB <i class="good"></i>황색 3~&lt;6 dB <i class="caution"></i>주황 &gt;0~&lt;3 dB <i class="bad"></i>적색 ≤0 dB</div>
         <small>격자는 보병 수신범위입니다. 지휘소↔중계소는 두 안테나 사이 링크여유를 별도 판정합니다.</small>`;
       popup.querySelector("button").addEventListener("click", () => { popup.classList.add("hidden"); window.RelayMap.clearCoverage(); });
@@ -329,6 +332,7 @@
         relays,
         plan_id: plan.id,
         plan_name: plan.name.includes("사용자 조정") ? plan.name : `${plan.name} · 사용자 조정`,
+        system_margin_db: state.systemMarginDb,
       });
       const index = state.result.plans.findIndex((item) => item.id === plan.id);
       state.result.plans[index] = response.plan;
@@ -370,13 +374,80 @@
         <span>평지 기준회절 보정</span><strong>+${number(properties.reference_diffraction_db)}</strong>
         <span>DEM 지형회절</span><strong>−${number(properties.terrain_diffraction_db)}</strong>
         <span>DSM 클러터 보정</span><strong>−${number(properties.clutter_loss_db)}</strong>
+        <span>장비 여유</span><strong>+${number(properties.system_margin_db ?? 0)}</strong>
         <span>최종 링크여유</span><strong>${number(properties.margin_db)}</strong>
       </div>`;
     popup.querySelector("button").addEventListener("click", () => popup.classList.add("hidden"));
   }
 
+  function normalizeMargin(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return 0;
+    return Math.round(Math.min(30, Math.max(0, number)) * 10) / 10;
+  }
+
+  function renderSettings() {
+    const value = state.systemMarginDb.toFixed(1);
+    $("#system-margin").value = value;
+    $("#system-margin-range").value = value;
+    const used = state.result ? Number(state.result.system_margin_db ?? 0) : null;
+    const stale = used !== null && Math.abs(used - state.systemMarginDb) > 1e-9;
+    $("#settings-status").className = `info-card${stale ? " warning" : ""}`;
+    $("#settings-status").innerHTML = stale
+      ? `현재 장비 여유 <strong>${value} dB</strong><br>표시 중인 결과는 ${used.toFixed(1)} dB 기준입니다. 다시 분석하면 반영됩니다.`
+      : `현재 장비 여유 <strong>${value} dB</strong>${used !== null ? " · 표시 중인 결과에 적용됨" : ""}`;
+  }
+
+  function setSystemMargin(value) {
+    state.systemMarginDb = normalizeMargin(value);
+    saveAutosave();
+    renderSettings();
+  }
+
+  let menuRelayId = null;
+  function hideRelayMenu() { $("#relay-menu").classList.add("hidden"); }
+  function showRelayMenu(relay, position) {
+    menuRelayId = relay.id;
+    const menu = $("#relay-menu");
+    menu.classList.remove("hidden");
+    const width = menu.offsetWidth || 150;
+    const height = menu.offsetHeight || 40;
+    menu.style.left = `${Math.min(position.x, window.innerWidth - width - 6)}px`;
+    menu.style.top = `${Math.min(position.y, window.innerHeight - height - 6)}px`;
+  }
+
+  function openRelayMoveDialog(relayId) {
+    const relay = selectedPlan()?.relays.find((value) => value.id === relayId);
+    if (!relay) return;
+    $("#relay-move-dialog").dataset.relayId = relay.id;
+    $("#relay-move-title").textContent = `${relay.id} 중계소 위치이동`;
+    $("#relay-move-current").textContent = relay.mgrs;
+    $("#relay-move-mgrs").value = "";
+    $("#relay-move-error").classList.add("hidden");
+    $("#relay-move-dialog").classList.remove("hidden");
+    $("#relay-move-mgrs").focus();
+  }
+
+  function closeRelayMoveDialog() { $("#relay-move-dialog").classList.add("hidden"); }
+
+  async function submitRelayMove(event) {
+    event.preventDefault();
+    const relayId = $("#relay-move-dialog").dataset.relayId;
+    const relay = selectedPlan()?.relays.find((value) => value.id === relayId);
+    if (!relay) { closeRelayMoveDialog(); return; }
+    try {
+      const point = await api("/api/mgrs", {mgrs: $("#relay-move-mgrs").value});
+      closeRelayMoveDialog();
+      window.RelayMap.zoomTo([point.lon, point.lat]);
+      await moveRelayAndReanalyze(relay, {lng: point.lon, lat: point.lat});
+    } catch (error) {
+      $("#relay-move-error").textContent = error.message;
+      $("#relay-move-error").classList.remove("hidden");
+    }
+  }
+
   function projectPayload() {
-    return {schema_version: 2, command: state.command, command_antenna: state.commandAntenna, units: state.units, relay_antennas: state.relayAntennas};
+    return {schema_version: 2, command: state.command, command_antenna: state.commandAntenna, units: state.units, relay_antennas: state.relayAntennas, system_margin_db: state.systemMarginDb};
   }
 
   function saveAutosave() {
@@ -394,6 +465,8 @@
     state.activeUnitId = state.units[0].id;
     state.relayAntennas = Array.isArray(payload.relay_antennas) ? payload.relay_antennas.slice(0, 20) : ["long", "long", "long"];
     if (!state.relayAntennas.length) state.relayAntennas = ["long"];
+    state.systemMarginDb = normalizeMargin(payload.system_margin_db ?? 0);
+    renderSettings();
     $("#command-antenna").value = state.commandAntenna;
     $("#command-mgrs").value = state.command ? state.command.mgrs : "";
     invalidateResult();
@@ -481,25 +554,36 @@
       } catch (error) { toast(error.message, true); }
     });
     $("#run-analysis").addEventListener("click", runAnalysis);
+    $("#system-margin").addEventListener("change", (event) => setSystemMargin(event.target.value));
+    $("#system-margin").addEventListener("keydown", (event) => { if (event.key === "Enter") setSystemMargin(event.target.value); });
+    $("#apply-settings").addEventListener("click", () => setSystemMargin($("#system-margin").value));
+    $("#system-margin-range").addEventListener("input", (event) => setSystemMargin(event.target.value));
+    $("#settings-rerun").addEventListener("click", () => {
+      setSystemMargin($("#system-margin").value);
+      switchTab("results");
+      runAnalysis();
+    });
+    $("#relay-menu").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-relay-action]");
+      if (!button) return;
+      hideRelayMenu();
+      if (button.dataset.relayAction === "move") openRelayMoveDialog(menuRelayId);
+    });
+    document.addEventListener("click", (event) => { if (!event.target.closest("#relay-menu")) hideRelayMenu(); });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      hideRelayMenu();
+      closeRelayMoveDialog();
+    });
+    $("#relay-move-form").addEventListener("submit", submitRelayMove);
+    $("#relay-move-cancel").addEventListener("click", closeRelayMoveDialog);
+    $("#relay-move-dialog").addEventListener("click", (event) => { if (event.target.id === "relay-move-dialog") closeRelayMoveDialog(); });
     $("#plan-cards").addEventListener("click", (event) => {
       const card = event.target.closest("[data-plan-id]");
       if (!card) return;
       state.selectedPlanId = card.dataset.planId; renderResults();
     });
-    $("#result-relays").addEventListener("submit", async (event) => {
-      const form = event.target.closest("[data-relay-mgrs]");
-      if (!form) return;
-      event.preventDefault();
-      const relay = selectedPlan()?.relays.find((value) => value.id === form.dataset.relayMgrs);
-      if (!relay) return;
-      try {
-        const point = await api("/api/mgrs", {mgrs: form.elements.mgrs.value});
-        window.RelayMap.zoomTo([point.lon, point.lat]);
-        await moveRelayAndReanalyze(relay, {lng: point.lon, lat: point.lat});
-      } catch (error) { toast(error.message, true); }
-    });
     $("#result-relays").addEventListener("click", (event) => {
-      if (event.target.closest(".relay-mgrs-form")) return;
       const item = event.target.closest("[data-relay-id]");
       const relay = selectedPlan().relays.find((value) => value.id === item?.dataset.relayId);
       if (relay) window.RelayMap.zoomTo([relay.lon, relay.lat]);
@@ -522,6 +606,8 @@
       state.activeUnitId = "U1";
       state.relayAntennas = ["long", "long", "long"];
       state.commandAntenna = "long";
+      state.systemMarginDb = 0;
+      renderSettings();
       $("#command-mgrs").value = "";
       invalidateResult();
       refresh();
@@ -549,6 +635,7 @@
         onRouteDrag: dragRoutePoint,
         onRelayClick: showRelayCoverage,
         onRelayDrag: moveRelayAndReanalyze,
+        onRelayContextMenu: showRelayMenu,
         onRelocationClick: (item) => toast(`${item.relay_id} → ${item.to_mgrs}`),
         onResultSegment: (properties) => toast(properties.cause === "terrain_nodata" ? "지형자료 없음 구간" : "통신 음영 추정 구간", true),
         onCoverageCell: showCoverageCell,

@@ -383,6 +383,7 @@ def _candidate_route_rf_utility(
                 frequency_hz=config.frequency_hz,
                 profile_spacing_m=config.profile_spacing_m,
                 effective_earth_radius_m=config.effective_earth_radius_m,
+                system_margin_db=config.system_margin_db,
                 end_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
             )
             link_cache[cache_key] = link
@@ -518,6 +519,7 @@ def _choose_connected_candidate(
                     frequency_hz=config.frequency_hz,
                     profile_spacing_m=config.profile_spacing_m,
                     effective_earth_radius_m=config.effective_earth_radius_m,
+                    system_margin_db=config.system_margin_db,
                     start_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
                     end_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
                 )
@@ -741,6 +743,7 @@ def _evaluate_route(
             frequency_hz=config.frequency_hz,
             profile_spacing_m=config.profile_spacing_m,
             effective_earth_radius_m=config.effective_earth_radius_m,
+            system_margin_db=config.system_margin_db,
             end_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
         )
         if direct.connected:
@@ -775,6 +778,7 @@ def _evaluate_route(
                 frequency_hz=config.frequency_hz,
                 profile_spacing_m=config.profile_spacing_m,
                 effective_earth_radius_m=config.effective_earth_radius_m,
+                system_margin_db=config.system_margin_db,
                 end_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
             )
             best_margin = max(best_margin, result.normalized_margin_db)
@@ -1204,6 +1208,7 @@ def _relocation_suggestions(
                 frequency_hz=config.frequency_hz,
                 profile_spacing_m=config.profile_spacing_m,
                 effective_earth_radius_m=config.effective_earth_radius_m,
+                system_margin_db=config.system_margin_db,
                 end_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
             )
             if not infantry_link.connected:
@@ -1224,6 +1229,7 @@ def _relocation_suggestions(
                     frequency_hz=config.frequency_hz,
                     profile_spacing_m=config.profile_spacing_m,
                     effective_earth_radius_m=config.effective_earth_radius_m,
+                    system_margin_db=config.system_margin_db,
                     start_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
                     end_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
                 )
@@ -1495,6 +1501,7 @@ def analyze_mission(
             "infantry_height_agl_m": 2.0,
             "diffraction": "ITU-R P.526-16 Bullington normalized proxy",
             "normalization": "same-model flat-terrain 4/8 km reference loss",
+            "system_margin_db": config.system_margin_db,
             "extended_los_search_limit_multiple": EXTENDED_LOS_SEARCH_FACTOR,
             "terrain_surface": "DEM-only P.526 Bullington",
             "dsm": "terminal-only bounded P.833-inspired clutter proxy; max 6 dB",
@@ -1601,6 +1608,7 @@ def reanalyze_manual_relays(
                     frequency_hz=config.frequency_hz,
                     profile_spacing_m=config.profile_spacing_m,
                     effective_earth_radius_m=config.effective_earth_radius_m,
+                    system_margin_db=config.system_margin_db,
                     start_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
                     end_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
                 )

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from math import ceil, floor
 from pathlib import Path
+import re
 from typing import Iterable
 
 import mgrs
@@ -14,6 +15,10 @@ from pyproj import Transformer
 from rasterio.windows import Window
 
 from .models import GeoPoint, ProjectedPoint
+
+# zone, latitude band, 100 km square letters, 0~10 digits (pairs).
+MGRS_PATTERN = re.compile(r"(\d{1,2})([C-HJ-NP-X])([A-HJ-NP-Z]{2})(\d{0,10})")
+MGRS_FORMAT_ERROR = "MGRS 좌표 형식이 올바르지 않습니다. 예: 52SDG2773293518"
 from .roads import RoadNetwork, RoadSegments
 
 
@@ -123,8 +128,26 @@ class TerrainData:
         return value.decode("ascii") if isinstance(value, bytes) else str(value)
 
     def mgrs_to_geo(self, value: str) -> GeoPoint:
-        normalized = "".join(value.upper().split())
-        lat, lon = self.mgrs.toLatLon(normalized)
+        """MGRS to the centre of the named grid square.
+
+        The library returns the square's south-west corner, which encodes back
+        one metre short (32063 -> 32062).  Using the centre makes the
+        coordinate the user typed round-trip unchanged.
+        """
+        normalized = "".join(str(value).upper().split())
+        match = MGRS_PATTERN.fullmatch(normalized)
+        if not match or len(match.group(4)) % 2:
+            raise ValueError(MGRS_FORMAT_ERROR)
+        try:
+            zone, hemisphere, easting, northing = self.mgrs.MGRSToUTM(normalized)
+        except Exception as exc:
+            raise ValueError(MGRS_FORMAT_ERROR) from exc
+        half = 10 ** (5 - len(match.group(4)) // 2) / 2.0
+        if isinstance(hemisphere, bytes):
+            hemisphere = hemisphere.decode("ascii")
+        epsg = (32600 if str(hemisphere).upper().startswith("N") else 32700) + int(zone)
+        transformer = Transformer.from_crs(f"EPSG:{epsg}", "EPSG:4326", always_xy=True)
+        lon, lat = transformer.transform(easting + half, northing + half)
         return GeoPoint(float(lon), float(lat))
 
     def open_window(

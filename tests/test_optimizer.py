@@ -97,6 +97,7 @@ def test_rf_utility_counts_only_actually_connected_weighted_points(monkeypatch) 
             frequency_hz=30_000_000.0,
             profile_spacing_m=90.0,
             effective_earth_radius_m=8_500_000.0,
+            system_margin_db=0.0,
         ),
         link_cache={},
     )

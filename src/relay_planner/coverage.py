@@ -137,6 +137,7 @@ def relay_coverage_grid(
             frequency_hz=config.frequency_hz,
             profile_spacing_m=config.profile_spacing_m,
             effective_earth_radius_m=config.effective_earth_radius_m,
+            system_margin_db=config.system_margin_db,
             start_clutter_clearance_m=INFRASTRUCTURE_DSM_CLEARANCE_M,
         )
         margin = result.normalized_margin_db
@@ -177,6 +178,7 @@ def relay_coverage_grid(
                     "clutter_depth_m": clutter_depths[index],
                     "distance_loss_db": distance_losses[index],
                     "reference_diffraction_db": reference_losses[index],
+                    "system_margin_db": config.system_margin_db,
                     "reason": reasons[index],
                 },
                 "geometry": {"type": "Polygon", "coordinates": [coordinates]},
@@ -196,6 +198,7 @@ def relay_coverage_grid(
         },
         "grid_spacing_m": spacing,
         "receiver_height_agl_m": receiver_height_agl_m,
+        "system_margin_db": config.system_margin_db,
         "counts": counts,
         "connected_percent": round(100.0 * connected_count / max(1, valid_count), 1),
         "geojson": {"type": "FeatureCollection", "features": features},

@@ -34,6 +34,7 @@ class LinkResult:
     terrain_diffraction_loss_db: float = 0.0
     clutter_loss_db: float = 0.0
     clutter_depth_m: float = 0.0
+    system_margin_db: float = 0.0
 
 
 def antenna_range(name: str) -> float:

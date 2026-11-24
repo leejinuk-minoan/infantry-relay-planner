@@ -200,6 +200,11 @@
       marker.getElement().addEventListener("click", () => {
         if (!wasDragged && handlers.onRelayClick) handlers.onRelayClick(relay);
       });
+      marker.getElement().addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (handlers.onRelayContextMenu) handlers.onRelayContextMenu(relay, {x: event.clientX, y: event.clientY});
+      });
       relayMarkers.push(marker);
     });
     const relocationFeatures = [];

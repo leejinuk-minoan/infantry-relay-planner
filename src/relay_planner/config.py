@@ -46,6 +46,9 @@ class AppConfig:
     profile_spacing_m: float = 90.0
     candidate_spacing_m: float = 450.0
     effective_earth_radius_m: float = 8_500_000.0
+    # Equipment reserve added to every normalized link margin (0 = the flat
+    # 4/8 km nominal range is the exact limit).  Set per request from the UI.
+    system_margin_db: float = 0.0
 
     @classmethod
     def from_environment(cls) -> "AppConfig":

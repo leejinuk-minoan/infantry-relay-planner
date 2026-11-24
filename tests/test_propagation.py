@@ -174,3 +174,15 @@ def test_bullington_single_obstacle_matches_p526_equation_57() -> None:
         effective_earth_radius_m=1e30,
     )
     assert isclose(actual, expected, abs_tol=0.05)
+
+
+def test_system_margin_shifts_every_link_by_the_same_db() -> None:
+    kwargs = dict(start_height_agl_m=2.0, end_height_agl_m=5.0, nominal_range_m=8_000.0)
+    base = evaluate_link(_FlatTerrain(), ProjectedPoint(0.0, 0.0), ProjectedPoint(10_000.0, 0.0), **kwargs)
+    relaxed = evaluate_link(
+        _FlatTerrain(), ProjectedPoint(0.0, 0.0), ProjectedPoint(10_000.0, 0.0), system_margin_db=7.5, **kwargs
+    )
+    assert not base.connected
+    assert relaxed.connected
+    assert isclose(relaxed.normalized_margin_db - base.normalized_margin_db, 7.5, abs_tol=1e-9)
+    assert relaxed.system_margin_db == 7.5

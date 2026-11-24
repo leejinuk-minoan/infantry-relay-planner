@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -147,7 +148,7 @@ class RelayPlannerHandler(BaseHTTPRequestHandler):
                     raise ValueError("중계소 안테나 목록이 필요합니다.")
                 result = analyze_mission(
                     terrain=self.server.terrain,
-                    config=self.server.config,
+                    config=self._config(payload),
                     command_geo=self._geo(command_payload),
                     command_antenna=str(payload.get("command_antenna", "long")),
                     units_geo=[
@@ -173,7 +174,7 @@ class RelayPlannerHandler(BaseHTTPRequestHandler):
                     raise ValueError("중계소 위치가 필요합니다.")
                 result = relay_coverage_grid(
                     terrain=self.server.terrain,
-                    config=self.server.config,
+                    config=self._config(payload),
                     relay_geo=self._geo(relay_payload),
                     antenna=str(payload.get("antenna", "long")),
                 )
@@ -191,7 +192,7 @@ class RelayPlannerHandler(BaseHTTPRequestHandler):
                     raise ValueError("수동 중계소 위치 목록이 필요합니다.")
                 plan = reanalyze_manual_relays(
                     terrain=self.server.terrain,
-                    config=self.server.config,
+                    config=self._config(payload),
                     command_geo=self._geo(command_payload),
                     command_antenna=str(payload.get("command_antenna", "long")),
                     units_geo=[
@@ -222,6 +223,18 @@ class RelayPlannerHandler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"분석 중 오류가 발생했습니다: {exc}")
+
+    MAX_SYSTEM_MARGIN_DB = 30.0
+
+    def _config(self, payload: dict[str, Any]) -> AppConfig:
+        """Server config with the request's equipment reserve (0~30 dB)."""
+        try:
+            margin = float(payload.get("system_margin_db", 0.0) or 0.0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("장비 여유는 숫자(dB)여야 합니다.") from exc
+        if not np.isfinite(margin) or not 0.0 <= margin <= self.MAX_SYSTEM_MARGIN_DB:
+            raise ValueError("장비 여유는 0~30 dB 범위여야 합니다.")
+        return replace(self.server.config, system_margin_db=margin)
 
     @staticmethod
     def _geo(payload: dict[str, Any]) -> GeoPoint:

@@ -206,6 +206,7 @@ def evaluate_link(
     effective_earth_radius_m: float = 8_500_000.0,
     start_clutter_clearance_m: float = 0.0,
     end_clutter_clearance_m: float = 0.0,
+    system_margin_db: float = 0.0,
 ) -> LinkResult:
     distance = float(np.hypot(end.x - start.x, end.y - start.y))
     if distance <= 0.0:
@@ -249,6 +250,7 @@ def evaluate_link(
         + flat_reference
         - diffraction
         - clutter_loss
+        + system_margin_db
     )
     connected = margin >= 0.0
     return LinkResult(
@@ -270,4 +272,5 @@ def evaluate_link(
         terrain_diffraction_loss_db=diffraction,
         clutter_loss_db=clutter_loss,
         clutter_depth_m=clutter_depth,
+        system_margin_db=system_margin_db,
     )
