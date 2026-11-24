@@ -296,7 +296,7 @@
       const coverage = await api("/api/coverage", {relay: {lon: relay.lon, lat: relay.lat}, antenna: relay.antenna, system_margin_db: state.systemMarginDb});
       window.RelayMap.showCoverage(coverage.geojson, coverage.extended_geojson);
       popup.innerHTML = `<button class="map-info-close" title="닫기">×</button><strong>${relay.id} 통신망 · ${relay.antenna === "long" ? "롱" : "숏"} 안테나</strong><br>
-        <span>격자 ${coverage.grid_spacing_m} m · 보병 DEM +2 m · 장비 여유 ${Number(coverage.system_margin_db || 0).toFixed(1)} dB · 명목거리 ${coverage.relay.range_m / 1000} km 내 연결 ${coverage.connected_percent}%</span>
+        <span>격자 ${coverage.grid_spacing_m} m · 보병 DEM +2 m · 장비 여유 ${signedDb(coverage.system_margin_db || 0)} · 명목거리 ${coverage.relay.range_m / 1000} km 내 연결 ${coverage.connected_percent}%</span>
         <div class="coverage-legend"><i class="very-good"></i>초록 ≥6 dB <i class="good"></i>황색 3~&lt;6 dB <i class="caution"></i>주황 &gt;0~&lt;3 dB <i class="bad"></i>적색 ≤0 dB</div>
         <small>격자는 보병 수신범위입니다. 지휘소↔중계소는 두 안테나 사이 링크여유를 별도 판정합니다.</small>`;
       popup.querySelector("button").addEventListener("click", () => { popup.classList.add("hidden"); window.RelayMap.clearCoverage(); });
@@ -374,7 +374,7 @@
         <span>평지 기준회절 보정</span><strong>+${number(properties.reference_diffraction_db)}</strong>
         <span>DEM 지형회절</span><strong>−${number(properties.terrain_diffraction_db)}</strong>
         <span>DSM 클러터 보정</span><strong>−${number(properties.clutter_loss_db)}</strong>
-        <span>장비 여유</span><strong>+${number(properties.system_margin_db ?? 0)}</strong>
+        <span>장비 여유</span><strong>${signedDb(properties.system_margin_db ?? 0, 2)}</strong>
         <span>최종 링크여유</span><strong>${number(properties.margin_db)}</strong>
       </div>`;
     popup.querySelector("button").addEventListener("click", () => popup.classList.add("hidden"));
@@ -383,7 +383,13 @@
   function normalizeMargin(value) {
     const number = Number(value);
     if (!Number.isFinite(number)) return 0;
-    return Math.round(Math.min(30, Math.max(0, number)) * 10) / 10;
+    const clamped = Math.round(Math.min(60, Math.max(-60, number)) * 10) / 10;
+    return Object.is(clamped, -0) ? 0 : clamped;
+  }
+
+  function signedDb(value, digits = 1) {
+    const number = Number(value) || 0;
+    return `${number > 0 ? "+" : number < 0 ? "−" : ""}${Math.abs(number).toFixed(digits)} dB`;
   }
 
   function renderSettings() {
@@ -394,8 +400,8 @@
     const stale = used !== null && Math.abs(used - state.systemMarginDb) > 1e-9;
     $("#settings-status").className = `info-card${stale ? " warning" : ""}`;
     $("#settings-status").innerHTML = stale
-      ? `현재 장비 여유 <strong>${value} dB</strong><br>표시 중인 결과는 ${used.toFixed(1)} dB 기준입니다. 다시 분석하면 반영됩니다.`
-      : `현재 장비 여유 <strong>${value} dB</strong>${used !== null ? " · 표시 중인 결과에 적용됨" : ""}`;
+      ? `현재 장비 여유 <strong>${signedDb(state.systemMarginDb)}</strong><br>표시 중인 결과는 ${signedDb(used)} 기준입니다. 다시 분석하면 반영됩니다.`
+      : `현재 장비 여유 <strong>${signedDb(state.systemMarginDb)}</strong>${used !== null ? " · 표시 중인 결과에 적용됨" : ""}`;
   }
 
   function setSystemMargin(value) {

@@ -149,13 +149,13 @@
 
         <section class="tab-panel" data-panel="settings">
           <div class="section-head"><div><small>SETTINGS</small><h2>분석 설정</h2></div></div>
-          <label for="system-margin">장비 여유 (dB, 0.1 단위)</label>
+          <label for="system-margin">장비 여유 (dB, 0.1 단위, -60 ~ +60)</label>
           <div class="inline-form">
-            <input id="system-margin" type="number" min="0" max="30" step="0.1" value="0.0">
+            <input id="system-margin" type="number" min="-60" max="60" step="0.1" value="0.0">
             <button id="apply-settings" class="secondary">적용</button>
           </div>
-          <input id="system-margin-range" class="margin-range" type="range" min="0" max="30" step="0.1" value="0" aria-label="장비 여유 슬라이더">
-          <div class="notice">모든 링크여유에 이 값을 더해 연결을 판정합니다. 0 dB는 평지 명목거리(숏 4 km · 롱 8 km)를 한계로 보는 가장 엄격한 기준이고, 값을 올릴수록 통신 가능 판정이 넓어집니다. 지도 격자 색 · 기동로 연결 · 중계소 추천에 함께 적용됩니다.</div>
+          <input id="system-margin-range" class="margin-range" type="range" min="-60" max="60" step="0.1" value="0" aria-label="장비 여유 슬라이더">
+          <div class="notice">모든 링크여유에 이 값을 더해 연결을 판정합니다. 0 dB는 평지 명목거리(숏 4 km · 롱 8 km)를 딱 한계로 보는 기준입니다. + 값은 통신 가능 판정을 넓히고(완화), − 값은 좁힙니다(보수적). 지도 격자 색 · 기동로 연결 · 중계소 추천에 함께 적용됩니다.</div>
           <div id="settings-status" class="info-card">현재 장비 여유 0.0 dB</div>
           <button id="settings-rerun" class="primary full">이 설정으로 다시 분석</button>
           <div class="notice warning">적정 값은 장비 제원 또는 현장 통달시험 결과로 정해야 합니다.</div>

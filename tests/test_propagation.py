@@ -186,3 +186,7 @@ def test_system_margin_shifts_every_link_by_the_same_db() -> None:
     assert relaxed.connected
     assert isclose(relaxed.normalized_margin_db - base.normalized_margin_db, 7.5, abs_tol=1e-9)
     assert relaxed.system_margin_db == 7.5
+    strict = evaluate_link(
+        _FlatTerrain(), ProjectedPoint(0.0, 0.0), ProjectedPoint(8_000.0, 0.0), system_margin_db=-0.1, **kwargs
+    )
+    assert not strict.connected  # a negative reserve fails even the flat nominal range
