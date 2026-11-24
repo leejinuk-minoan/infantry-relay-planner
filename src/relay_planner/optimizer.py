@@ -29,6 +29,11 @@ EXTENDED_LOS_SEARCH_FACTOR = 2.0
 ROUTE_PHASE_WEIGHTS = {"front": 0.7, "middle": 1.0, "rear": 1.5}
 RF_ROUTE_SAMPLE_LIMIT = 120
 RF_CANDIDATE_SHORTLIST_LIMIT = 140
+# The 450 m candidate grid can fall on a slope just below a summit, which then
+# shadows half the circle.  Each grid candidate also contributes the highest
+# DEM cell within this radius (just over half the grid spacing, so neighbouring
+# search squares overlap and no summit between grid points is missed).
+SUMMIT_SEARCH_RADIUS_M = 270.0
 # 도로 인근 우선안: distance tiers (5/10/20/30 m from the road edge) are
 # searched strictly in order; inside a tier the road class adds a bonus on the
 # same scale as RF utility (10,000 = one newly connected route sample).
@@ -242,6 +247,57 @@ def _candidate_points(
         keep = np.arange(0, len(xs), stride)[:maximum]
         xs, ys, dem, dsm = xs[keep], ys[keep], dem[keep], dsm[keep]
     return xs, ys, dem, dsm
+
+
+def _local_summit_points(
+    terrain_window: TerrainWindow,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    radius_m: float = SUMMIT_SEARCH_RADIUS_M,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Highest valid DEM cell around each point, deduplicated.
+
+    Returns cell-centre coordinates with their DEM/DSM values, in the same
+    layout as ``_candidate_points``.  Points whose whole search square is
+    NoData are dropped.
+    """
+    if len(xs) == 0:
+        empty = np.zeros(0, dtype=float)
+        return empty, empty, empty, empty
+    transform = terrain_window.transform
+    cell = abs(float(transform.a))
+    reach = max(1, int(round(radius_m / cell)))
+    dem = np.asarray(terrain_window.dem, dtype=float)
+    dem = np.where(np.isfinite(dem) & (dem != terrain_window.nodata), dem, -np.inf)
+    rows_total, cols_total = dem.shape
+    inv = ~transform
+    cols_global, rows_global = inv * (np.asarray(xs, dtype=float), np.asarray(ys, dtype=float))
+    rows = np.floor(rows_global).astype(int) - terrain_window.row_offset
+    cols = np.floor(cols_global).astype(int) - terrain_window.col_offset
+    found: set[tuple[int, int]] = set()
+    for row, col in zip(rows, cols):
+        r0, r1 = max(0, row - reach), min(rows_total, row + reach + 1)
+        c0, c1 = max(0, col - reach), min(cols_total, col + reach + 1)
+        if r0 >= r1 or c0 >= c1:
+            continue
+        block = dem[r0:r1, c0:c1]
+        flat = int(np.argmax(block))
+        if not np.isfinite(block.flat[flat]):
+            continue
+        br, bc = divmod(flat, block.shape[1])
+        found.add((r0 + br, c0 + bc))
+    if not found:
+        empty = np.zeros(0, dtype=float)
+        return empty, empty, empty, empty
+    cells = np.asarray(sorted(found), dtype=float)
+    out_x, out_y = transform * (
+        cells[:, 1] + terrain_window.col_offset + 0.5,
+        cells[:, 0] + terrain_window.row_offset + 0.5,
+    )
+    out_x = np.asarray(out_x, dtype=float)
+    out_y = np.asarray(out_y, dtype=float)
+    dem_v, dsm_v, valid = terrain_window.sample_xy(out_x, out_y)
+    return out_x[valid], out_y[valid], dem_v[valid], dsm_v[valid]
 
 
 def _coverage_counts(
@@ -1331,7 +1387,26 @@ def analyze_mission(
     unique_indices.sort()
     if len(unique_indices) > 6_500:
         unique_indices = unique_indices[:: int(ceil(len(unique_indices) / 6_500))][:6_500]
-    candidate_data = tuple(values[unique_indices] for values in merged)
+    grid_data = [values[unique_indices] for values in merged]
+    # Summits next to the grid are added after the cap so that thinning a very
+    # large grid never drops them.
+    summits = _local_summit_points(terrain_window, grid_data[0], grid_data[1])
+    grid_keys = {
+        (int(round(x / 10.0)), int(round(y / 10.0)))
+        for x, y in zip(grid_data[0], grid_data[1])
+    }
+    new_summit = np.asarray(
+        [
+            (int(round(x / 10.0)), int(round(y / 10.0))) not in grid_keys
+            for x, y in zip(summits[0], summits[1])
+        ],
+        dtype=bool,
+    )
+    candidate_data = tuple(
+        np.concatenate((grid_values, summit_values[new_summit]))
+        for grid_values, summit_values in zip(grid_data, summits)
+    )
+    summit_candidate_count = int(np.count_nonzero(new_summit))
     relay_specs = [(f"R{index:02d}", antenna) for index, antenna in enumerate(relay_antennas, 1)]
     uniform_route_weights = np.ones(len(route_x), dtype=float)
     phased_route_weights = _route_phase_weights(unit_slices, len(route_x))
@@ -1343,7 +1418,8 @@ def analyze_mission(
     plans: list[dict[str, Any]] = []
     placements_by_plan: dict[str, list[Placement]] = {}
     candidate_route_link_cache: dict[tuple[int, int, str], Any] = {}
-    road_candidates = _road_candidates(terrain_window, command, prepared, candidate_data)
+    # 도로 인근 우선안 keeps the plain grid as its >30 m fallback set (unchanged).
+    road_candidates = _road_candidates(terrain_window, command, prepared, tuple(grid_data))
     for plan_id, name, elevation_weight, progress_weight, route_weights in variants:
         plan, placements = _build_plan(
             plan_id=plan_id,
@@ -1404,6 +1480,7 @@ def analyze_mission(
         "route_elapsed_s": round(max(float(unit["cumulative"][-1]) for unit in prepared) / WALKING_SPEED_M_S, 1),
         "route_nodata_points": int(np.count_nonzero(~route_valid)),
         "candidate_count": len(candidate_data[0]),
+        "summit_candidate_count": summit_candidate_count,
         "road_candidate_count": len(road_candidates.x),
         "plans": plans,
         "best_plan_id": best["id"],

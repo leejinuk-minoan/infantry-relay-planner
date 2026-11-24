@@ -103,3 +103,29 @@ def test_rf_utility_counts_only_actually_connected_weighted_points(monkeypatch) 
     assert connected_count == 1
     assert connected_weight == 1.5
     assert margin_utility == 9.0
+
+
+def test_local_summit_points_find_peak_between_grid_points() -> None:
+    from rasterio.transform import from_origin
+
+    from relay_planner.optimizer import _local_summit_points
+    from relay_planner.terrain import TerrainWindow
+
+    dem = np.full((20, 20), 100.0, dtype=np.float32)
+    dem[8, 11] = 400.0  # summit two cells from the grid point
+    dem[0, 0] = -9999.0  # NoData never wins
+    window = TerrainWindow(
+        dem=dem,
+        dsm=dem.copy(),
+        transform=from_origin(0.0, 1_800.0, 90.0, 90.0),
+        nodata=-9999.0,
+        row_offset=0,
+        col_offset=0,
+    )
+    grid_x = np.asarray([9 * 90.0 + 45.0, 9 * 90.0 + 45.0])
+    grid_y = np.asarray([1_800.0 - (9 * 90.0 + 45.0), 1_800.0 - (9 * 90.0 + 45.0)])
+    xs, ys, dems, _ = _local_summit_points(window, grid_x, grid_y, radius_m=270.0)
+    assert len(xs) == 1  # duplicates collapse
+    assert dems[0] == 400.0
+    assert xs[0] == 11 * 90.0 + 45.0
+    assert ys[0] == 1_800.0 - (8 * 90.0 + 45.0)

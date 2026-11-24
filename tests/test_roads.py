@@ -164,3 +164,10 @@ def test_fallback_penalises_distance_to_road() -> None:
     road.info.edge_distance_m[:] = [100.0, 600.0]
     bonus = road.fallback_bonus()
     assert bonus[0] > bonus[1]
+
+
+def test_empty_segments_report_no_road() -> None:
+    empty = np.zeros(0, dtype=float)
+    segments = RoadSegments(empty, empty, empty, empty, np.zeros(0, dtype=np.int8), np.asarray([], dtype="<U13"))
+    info = segments.nearest([1_000.0], [2_000.0])
+    assert info.road_class[0] == 0

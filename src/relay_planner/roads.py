@@ -147,8 +147,9 @@ class RoadSegments:
         order = np.argsort(keys, kind="stable")
         sorted_keys = keys[order]
         unique, starts = np.unique(sorted_keys, return_index=True)
-        ends = np.append(starts[1:], len(sorted_keys))
-        return unique, np.stack((starts, ends), axis=1), order
+        # A window with no roads (deep mountains) has no buckets at all.
+        ends = np.append(starts[1:], len(sorted_keys)) if len(starts) else starts
+        return unique, np.stack((starts, ends), axis=1).reshape(-1, 2), order
 
     def _pieces_near(self, size: float, cx: int, cy: int) -> np.ndarray:
         unique, ranges, order = self._buckets[size]

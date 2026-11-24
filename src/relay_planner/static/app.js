@@ -227,7 +227,9 @@
       <span class="badge ${unit.success ? "success" : "fail"}">${unit.connected_percent}%</span>
       <small>${unit.connected_points}/${unit.analysis_points}점 · 전/중/후 ${unit.phases?.front?.connected_percent ?? "-"}/${unit.phases?.middle?.connected_percent ?? "-"}/${unit.phases?.rear?.connected_percent ?? "-"}% · 음영 ${(unit.total_gap_m / 1000).toFixed(2)} km</small></div>`).join("");
     $("#result-relays").innerHTML = plan.relays.length ? plan.relays.map((relay) => `
-      <div class="result-item ${relay.network_connected === false ? "danger" : ""}" data-relay-id="${relay.id}"><strong>${relay.id} · ${relay.antenna === "long" ? "롱" : "숏"} 안테나${relay.extended_los ? " · 장거리 LOS" : ""}</strong><br>${relay.mgrs}<br>${relay.network_connected === false ? "지휘소 연결경로 없음" : `${relay.parent_id} 연결 · 여유 ${relay.parent_margin_db} dB · 회절 ${relay.parent_diffraction_db} dB`}<br>${roadText(relay.road)}<br><small>드래그: 위치 조정 · 클릭: 중계범위 격자</small></div>`).join("") : "<div class='empty-state'>연결 가능한 중계소 배치를 찾지 못했습니다.</div>";
+      <div class="result-item ${relay.network_connected === false ? "danger" : ""}" data-relay-id="${relay.id}"><strong>${relay.id} · ${relay.antenna === "long" ? "롱" : "숏"} 안테나${relay.extended_los ? " · 장거리 LOS" : ""}</strong><br>${relay.mgrs}<br>${relay.network_connected === false ? "지휘소 연결경로 없음" : `${relay.parent_id} 연결 · 여유 ${relay.parent_margin_db} dB · 회절 ${relay.parent_diffraction_db} dB`}<br>${roadText(relay.road)}
+      <form class="inline-form relay-mgrs-form" data-relay-mgrs="${relay.id}"><input name="mgrs" maxlength="17" value="${relay.mgrs}" aria-label="${relay.id} MGRS 좌표"><button class="secondary" type="submit">이동</button></form>
+      <small>MGRS 입력 또는 드래그: 위치 조정 후 재분석 · 클릭: 중계범위 격자</small></div>`).join("") : "<div class='empty-state'>연결 가능한 중계소 배치를 찾지 못했습니다.</div>";
     $("#gap-list").innerHTML = plan.gaps.length ? plan.gaps.map((gap) => `
       <div class="result-item danger" data-gap-id="${gap.id}"><strong>${gap.id} · ${gap.unit_name} 기동로 수정 검토</strong><br>${gap.start_mgrs} → ${gap.end_mgrs}<br>${(gap.distance_m / 1000).toFixed(2)} km · ${formatElapsed(gap.entry_elapsed_s)}~${formatElapsed(gap.exit_elapsed_s)} · 음영 ${Math.round(gap.duration_s / 60)}분<br>${gap.cause}</div>`).join("") : "<div class='info-card'>예상 음영구간이 없습니다.</div>";
     window.RelayMap.showPlan(plan, state.command, result.relocation);
@@ -484,7 +486,20 @@
       if (!card) return;
       state.selectedPlanId = card.dataset.planId; renderResults();
     });
+    $("#result-relays").addEventListener("submit", async (event) => {
+      const form = event.target.closest("[data-relay-mgrs]");
+      if (!form) return;
+      event.preventDefault();
+      const relay = selectedPlan()?.relays.find((value) => value.id === form.dataset.relayMgrs);
+      if (!relay) return;
+      try {
+        const point = await api("/api/mgrs", {mgrs: form.elements.mgrs.value});
+        window.RelayMap.zoomTo([point.lon, point.lat]);
+        await moveRelayAndReanalyze(relay, {lng: point.lon, lat: point.lat});
+      } catch (error) { toast(error.message, true); }
+    });
     $("#result-relays").addEventListener("click", (event) => {
+      if (event.target.closest(".relay-mgrs-form")) return;
       const item = event.target.closest("[data-relay-id]");
       const relay = selectedPlan().relays.find((value) => value.id === item?.dataset.relayId);
       if (relay) window.RelayMap.zoomTo([relay.lon, relay.lat]);
