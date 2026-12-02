@@ -5,8 +5,8 @@
   // Equipment reserve fitted to the 1st field test (2026-11-24, 80 links).
   // Projects saved before this calibration carry no basis tag and are moved
   // to the calibrated default on load.
-  const DEFAULT_SYSTEM_MARGIN_DB = 13.9;
-  const MARGIN_BASIS = "field-1st-2026-11-24";
+  const DEFAULT_SYSTEM_MARGIN_DB = 19.3;
+  const MARGIN_BASIS = "field-1st-2026-11-24-demshift";
   const state = {
     command: null,
     commandAntenna: "long",
@@ -35,13 +35,13 @@
     return payload;
   }
 
-  function toast(message, error = false) {
+  function toast(message, error = false, durationMs = 3200) {
     const element = $("#toast");
     element.textContent = message;
     element.style.background = error ? "#9e3333" : "#182b37";
     element.classList.remove("hidden");
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => element.classList.add("hidden"), 3200);
+    toast.timer = setTimeout(() => element.classList.add("hidden"), durationMs);
   }
 
   function setMode(mode) {
@@ -561,7 +561,7 @@
       const previous = normalizeMargin(payload.system_margin_db ?? 0);
       state.systemMarginDb = DEFAULT_SYSTEM_MARGIN_DB;
       if (Math.abs(previous - DEFAULT_SYSTEM_MARGIN_DB) > 1e-9) {
-        marginNotice = `장비 여유를 1차 실측 보정값 ${signedDb(DEFAULT_SYSTEM_MARGIN_DB)}로 맞췄습니다 (이전 ${signedDb(previous)}).`;
+        marginNotice = `장비 여유를 보정값 ${signedDb(DEFAULT_SYSTEM_MARGIN_DB)}(1차 실측·DEM 위치 보정)로 맞췄습니다 (이전 ${signedDb(previous)}).`;
       }
     }
     renderSettings();
@@ -574,7 +574,8 @@
       $("#analysis-status").className = "status-chip";
     }
     window.RelayMap.fitInputs();
-    if (marginNotice) toast(marginNotice);
+    // Returned, not shown here: the caller combines it with its own message.
+    return marginNotice;
   }
 
   function download(name, content, type) {
@@ -739,7 +740,10 @@
     });
     $("#save-project").addEventListener("click", () => download("relay-project.json", JSON.stringify(projectPayload(), null, 2), "application/json"));
     $("#load-project").addEventListener("change", async (event) => {
-      try { restorePayload(JSON.parse(await event.target.files[0].text())); toast("프로젝트를 불러왔습니다."); } catch (error) { toast(error.message, true); }
+      try {
+        const notice = restorePayload(JSON.parse(await event.target.files[0].text()));
+        toast(notice ? `프로젝트를 불러왔습니다. ${notice}` : "프로젝트를 불러왔습니다.", false, notice ? 7000 : 3200);
+      } catch (error) { toast(error.message, true); }
       event.target.value = "";
     });
     $("#export-csv").addEventListener("click", exportCsv);
@@ -769,7 +773,10 @@
       $("#footer-data").textContent = `DEM/DSM ${status.terrain.resolution_m[0]}m · 휴리스틱 DSM`;
       const autosave = localStorage.getItem(STORAGE_KEY);
       if (autosave) {
-        try { restorePayload(JSON.parse(autosave)); } catch (_) { refresh(); }
+        try {
+          const notice = restorePayload(JSON.parse(autosave));
+          if (notice) toast(`자동저장을 불러왔습니다. ${notice}`, false, 7000);
+        } catch (_) { refresh(); }
       } else refresh();
     } catch (error) {
       $("#data-status").textContent = "데이터 오류";

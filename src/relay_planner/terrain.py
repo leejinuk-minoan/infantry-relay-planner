@@ -11,6 +11,7 @@ from typing import Iterable
 import mgrs
 import numpy as np
 import rasterio
+from affine import Affine
 from pyproj import Transformer
 from rasterio.windows import Window
 
@@ -19,6 +20,15 @@ from .models import GeoPoint, ProjectedPoint
 # zone, latitude band, 100 km square letters, 0~10 digits (pairs).
 MGRS_PATTERN = re.compile(r"(\d{1,2})([C-HJ-NP-X])([A-HJ-NP-Z]{2})(\d{0,10})")
 MGRS_FORMAT_ERROR = "MGRS 좌표 형식이 올바르지 않습니다. 예: 52SDG2773293518"
+
+# 90 m DEM/DSM registration fix (east, north metres), applied to the grid
+# transform only; the data files are unchanged.  Against SRTM 1" and
+# Copernicus GLO-30 (27 windows, 3 regions) both rasters sit ~64 m south-east
+# of the true terrain (best fit east -35~-45, north +45~+50; the DSM shows the
+# same offset).  Each value belongs to its cell's upper-left grid point, so
+# the exact correction is half a cell: west 45 m, north 45 m.
+# Evidence: 실기동실험/지형_30m_비교/결과_요약.md §4-5, 실기동실험/보정_2차_DEM위치/.
+DEM_REGISTRATION_SHIFT_M = (-45.0, 45.0)
 from .roads import RoadNetwork, RoadSegments
 
 
@@ -96,7 +106,11 @@ class TerrainData:
     """Owns raster handles and coordinate transformations for one process."""
 
     def __init__(
-        self, dem_path: Path, dsm_path: Path, roads_path: Path | None = None
+        self,
+        dem_path: Path,
+        dsm_path: Path,
+        roads_path: Path | None = None,
+        registration_shift_m: tuple[float, float] = DEM_REGISTRATION_SHIFT_M,
     ) -> None:
         self.dem_path = Path(dem_path)
         self.dsm_path = Path(dsm_path)
@@ -107,6 +121,9 @@ class TerrainData:
             raise ValueError("DEM과 DSM 좌표계가 일치하지 않습니다.")
         if self.dem.transform != self.dsm.transform or self.dem.shape != self.dsm.shape:
             raise ValueError("DEM과 DSM 격자가 일치하지 않습니다.")
+        # Corrected grid used for every sample and window (see constant above).
+        self.registration_shift_m = (float(registration_shift_m[0]), float(registration_shift_m[1]))
+        self.transform = Affine.translation(*self.registration_shift_m) * self.dem.transform
         self.to_projected = Transformer.from_crs("EPSG:4326", self.dem.crs, always_xy=True)
         self.to_wgs84 = Transformer.from_crs(self.dem.crs, "EPSG:4326", always_xy=True)
         self.mgrs = mgrs.MGRS()
@@ -160,7 +177,7 @@ class TerrainData:
         ys = [p.y for p in pts]
         left, right = min(xs) - padding_m, max(xs) + padding_m
         bottom, top = min(ys) - padding_m, max(ys) + padding_m
-        inv = ~self.dem.transform
+        inv = ~self.transform
         col0f, row1f = inv * (left, bottom)
         col1f, row0f = inv * (right, top)
         col0 = max(0, floor(min(col0f, col1f)))
@@ -175,7 +192,7 @@ class TerrainData:
         return TerrainWindow(
             dem=dem,
             dsm=dsm,
-            transform=self.dem.transform,
+            transform=self.transform,
             nodata=float(self.dem.nodata if self.dem.nodata is not None else -9999.0),
             row_offset=row0,
             col_offset=col0,
@@ -183,13 +200,17 @@ class TerrainData:
         )
 
     def public_metadata(self) -> dict[str, object]:
-        bounds = self.dem.bounds
+        width, height = self.dem.width, self.dem.height
+        left, top = self.transform * (0, 0)
+        right, bottom = self.transform * (width, height)
         return {
             "crs": str(self.dem.crs),
             "resolution_m": [abs(self.dem.res[0]), abs(self.dem.res[1])],
             "shape": [self.dem.width, self.dem.height],
             "nodata": self.dem.nodata,
-            "bounds_projected": [bounds.left, bounds.bottom, bounds.right, bounds.top],
+            "bounds_projected": [min(left, right), min(bottom, top), max(left, right), max(bottom, top)],
+            "registration_shift_m": list(self.registration_shift_m),
+            "registration_note": "90 m DEM·DSM을 서 45 m·북 45 m(반 칸) 옮겨 사용 (SRTM·Copernicus 대조)",
             "dsm_policy": "heuristic_proxy_absolute_msl_clamped_to_dem",
             "roads": None if self.roads is None else "OSM streets (차량도로·임도·농로), 도로 가장자리 기준 거리",
         }

@@ -14,8 +14,9 @@ DEFAULT_DSM = PROJECT_DATA / "south_korea_temporary_dsm_gap_filled_90m_epsg5179.
 DEFAULT_BASEMAP = PROJECT_DATA / "south-korea.pmtiles"
 DEFAULT_ROADS = PROJECT_DATA / "south_korea_roads_epsg5179.npz"
 
-# Equipment reserve fitted to the 1st field test (2026-11-24); see app.js.
-DEFAULT_SYSTEM_MARGIN_DB = 13.9
+# Equipment reserve fitted to the 1st field test (2026-11-24, 80 links) with
+# the 90 m DEM/DSM half-cell registration fix (2026-12-02); see app.js.
+DEFAULT_SYSTEM_MARGIN_DB = 19.3
 
 EXPECTED_SHA256 = {
     "dem": "9142905a2f77cfef14ebe6bc3a1ffec169baa18003db03411996d00854271fe2",
@@ -51,8 +52,9 @@ class AppConfig:
     effective_earth_radius_m: float = 8_500_000.0
     # Equipment reserve added to every normalized link margin (0 = the flat
     # 4/8 km nominal range is the exact limit).  Set per request from the UI.
-    # Default +13.9 dB: 1st field test calibration (2026-11-24, 80 links,
-    # hit 64/80 vs 43/80 at 0 dB), chosen by the user.
+    # Default +19.3 dB: 1st field test (2026-11-24, 80 links) refitted after
+    # the DEM half-cell registration fix (centre of the balanced-accuracy
+    # maximum; 61/80 hits, 5 dangerous misses).  Previously +13.9 dB.
     system_margin_db: float = DEFAULT_SYSTEM_MARGIN_DB
 
     @classmethod
