@@ -36,7 +36,7 @@ def test_typed_mgrs_round_trips_unchanged_and_bad_input_is_rejected() -> None:
         terrain.close()
 
 
-def test_dem_registration_shift_moves_values_half_a_cell_west_and_north() -> None:
+def test_dem_registration_shift_puts_grid_points_half_a_cell_west_and_north() -> None:
     import numpy as np
     import rasterio
 
@@ -57,14 +57,13 @@ def test_dem_registration_shift_moves_values_half_a_cell_west_and_north() -> Non
             cx, cy = src.transform * (col + 0.5, row + 0.5)
         assert raw[1, 1] != raw[1, 2] and raw[1, 1] != raw[0, 1]
         window = corrected.open_window([ProjectedPoint(cx, cy)], padding_m=500.0)
-        moved_x, moved_y = cx - 45.0, cy + 45.0
-        for dx, dy in ((0, 0), (-30, 30), (30, -30), (-30, -30), (30, 30)):
-            dem, _, valid = window.sample_xy([moved_x + dx], [moved_y + dy])
-            assert bool(valid[0]) and dem[0] == raw[1, 1]
-        # 60 m east of the moved centre is the next original column.
-        dem, _, _ = window.sample_xy([moved_x + 60.0], [moved_y])
-        assert dem[0] == raw[1, 2]
-        # Without the correction the original cell centre still reads that value.
+        gx, gy = cx - 45.0, cy + 45.0  # grid point of raw[1, 1] after the fix
+        dem, _, valid = window.sample_xy([gx, gx + 45.0, gx + 45.0], [gy, gy, gy - 45.0])
+        assert valid.all()
+        assert dem[0] == raw[1, 1]
+        assert np.isclose(dem[1], (raw[1, 1] + raw[1, 2]) / 2.0)
+        assert np.isclose(dem[2], raw[1:3, 1:3].mean())
+        # Without the fix the same value sits at the original cell centre.
         raw_window = raw_grid.open_window([ProjectedPoint(cx, cy)], padding_m=500.0)
         dem, _, _ = raw_window.sample_xy([cx], [cy])
         assert dem[0] == raw[1, 1]
@@ -73,3 +72,29 @@ def test_dem_registration_shift_moves_values_half_a_cell_west_and_north() -> Non
     finally:
         corrected.close()
         raw_grid.close()
+
+
+def test_bilinear_sampling_grid_points_midpoints_nodata_and_dsm_floor() -> None:
+    import numpy as np
+    from affine import Affine
+
+    from relay_planner.terrain import TerrainWindow
+
+    nodata = -9999.0
+    dem = np.array([[10.0, 20.0, 30.0], [40.0, 50.0, 60.0], [70.0, 80.0, nodata]], dtype=np.float32)
+    dsm = np.array([[15.0, 10.0, 35.0], [45.0, 55.0, 65.0], [75.0, 85.0, 95.0]], dtype=np.float32)
+    # 90 m cells, upper-left corner (0, 270); grid points are cell centres.
+    window = TerrainWindow(dem=dem, dsm=dsm, transform=Affine(90.0, 0.0, 0.0, 0.0, -90.0, 270.0),
+                           nodata=nodata, row_offset=0, col_offset=0)
+    xs = [45.0, 90.0, 90.0, 180.0, 135.0, 10.0]
+    ys = [225.0, 225.0, 180.0, 135.0, 90.0, 225.0]
+    d, s, ok = window.sample_xy(xs, ys)
+    assert ok.tolist() == [True, True, True, False, False, False]
+    assert d[0] == 10.0  # on a grid point
+    assert np.isclose(d[1], 15.0)  # halfway between 10 and 20
+    assert np.isclose(d[2], 30.0)  # centre of 10, 20, 40, 50
+    # DSM 15/10 interpolates to 12.5 and is then lifted to the DEM 15.
+    assert np.isclose(s[1], 15.0)
+    # (180, 135) touches the NoData grid point, (135, 90) lies on it,
+    # and (10, 225) is outside the outer ring of grid points.
+    assert np.isnan(d[3]) and np.isnan(d[4]) and np.isnan(d[5])

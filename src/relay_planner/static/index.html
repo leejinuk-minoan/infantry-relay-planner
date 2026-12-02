@@ -152,15 +152,15 @@
           <div class="section-head"><div><small>SETTINGS</small><h2>분석 설정</h2></div></div>
           <label for="system-margin">장비 여유 (dB, 0.1 단위, -60 ~ +60)</label>
           <div class="inline-form">
-            <input id="system-margin" type="number" min="-60" max="60" step="0.1" value="19.3">
+            <input id="system-margin" type="number" min="-60" max="60" step="0.1" value="17.0">
             <button id="apply-settings" class="secondary">적용</button>
           </div>
-          <input id="system-margin-range" class="margin-range" type="range" min="-60" max="60" step="0.1" value="19.3" aria-label="장비 여유 슬라이더">
-          <button id="reset-margin" class="secondary full">보정값(+19.3 dB)으로 되돌리기</button>
+          <input id="system-margin-range" class="margin-range" type="range" min="-60" max="60" step="0.1" value="17.0" aria-label="장비 여유 슬라이더">
+          <button id="reset-margin" class="secondary full">보정값(+17.0 dB)으로 되돌리기</button>
           <div class="notice">모든 링크여유에 이 값을 더해 연결을 판정합니다. 0 dB는 평지 명목거리(숏 4 km · 롱 8 km)를 딱 한계로 보는 기준입니다. + 값은 통신 가능 판정을 넓히고(완화), − 값은 좁힙니다(보수적). 지도 격자 색 · 기동로 연결 · 중계소 추천에 함께 적용됩니다.</div>
-          <div id="settings-status" class="info-card">현재 장비 여유 +19.3 dB</div>
+          <div id="settings-status" class="info-card">현재 장비 여유 +17.0 dB</div>
           <button id="settings-rerun" class="primary full">이 설정으로 다시 분석</button>
-          <div class="notice warning">기본값 +19.3 dB는 1차 실기동실험(2026-11-24, 가마봉 중계소 · 웃버덩 지휘소, 실측 80건)으로 보정한 값입니다. 90 m DEM·DSM의 반 칸(서 45 m · 북 45 m) 위치 보정(SRTM · Copernicus 대조)을 반영해 다시 맞췄습니다(이전 +13.9 dB). 실측과의 연결 판정 일치는 0 dB일 때 42/80건, +19.3 dB일 때 61/80건입니다. 다만 모델은 되지만 실제로는 불통인 판정이 5건 있으므로 계획 시 주의하십시오.</div>
+          <div class="notice warning">기본값 +17.0 dB는 1차 실기동실험(2026-11-24, 가마봉 중계소 · 웃버덩 지휘소, 실측 80건)으로 보정한 값입니다. 90 m DEM·DSM을 격자점 값으로 보고 점 사이를 보간하며, 반 칸(서 45 m · 북 45 m) 위치 보정(SRTM · Copernicus 대조)을 반영해 다시 맞췄습니다(이전 +19.3 dB, +13.9 dB). 실측과의 연결 판정 일치는 0 dB일 때 43/80건, +17.0 dB일 때 67/80건입니다. 다만 모델은 되지만 실제로는 불통인 판정이 5건 있으므로 계획 시 주의하십시오.</div>
         </section>
       </div>
     </aside>

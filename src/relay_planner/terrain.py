@@ -62,26 +62,50 @@ class TerrainWindow:
     def sample_xy(
         self, xs: np.ndarray | list[float], ys: np.ndarray | list[float]
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """DEM/DSM at projected points, bilinear between grid points.
+
+        Each raster value is a grid-point value; with the registration fix the
+        grid points are the cell centres of ``self.transform``.  A point is
+        valid only when all four surrounding grid points hold valid DEM and
+        DSM values inside the window.  ``max(DSM, DEM)`` is applied after
+        interpolation.
+        """
         xs_arr = np.asarray(xs, dtype=float)
         ys_arr = np.asarray(ys, dtype=float)
         inv = ~self.transform
         cols_global, rows_global = inv * (xs_arr, ys_arr)
-        rows = np.floor(rows_global).astype(int) - self.row_offset
-        cols = np.floor(cols_global).astype(int) - self.col_offset
-        inside = (
-            (rows >= 0)
-            & (rows < self.dem.shape[0])
-            & (cols >= 0)
-            & (cols < self.dem.shape[1])
-        )
+        col_f = np.asarray(cols_global, dtype=float) - 0.5 - self.col_offset
+        row_f = np.asarray(rows_global, dtype=float) - 0.5 - self.row_offset
+        col0 = np.floor(col_f).astype(int)
+        row0 = np.floor(row_f).astype(int)
+        frac_c = col_f - col0
+        frac_r = row_f - row0
+        height, width = self.dem.shape
+        inside = (row0 >= 0) & (row0 + 1 < height) & (col0 >= 0) & (col0 + 1 < width)
         dem_values = np.full(xs_arr.shape, np.nan, dtype=float)
         dsm_values = np.full(xs_arr.shape, np.nan, dtype=float)
+        valid = inside.copy()
         if np.any(inside):
-            dem_values[inside] = self.dem[rows[inside], cols[inside]]
-            dsm_values[inside] = self.dsm[rows[inside], cols[inside]]
-        valid = inside & np.isfinite(dem_values) & np.isfinite(dsm_values)
-        valid &= dem_values != self.nodata
-        valid &= dsm_values != self.nodata
+            r0, c0 = row0[inside], col0[inside]
+            fr, fc = frac_r[inside], frac_c[inside]
+            ok = np.ones(len(r0), dtype=bool)
+            dem_acc = np.zeros(len(r0), dtype=float)
+            dsm_acc = np.zeros(len(r0), dtype=float)
+            for dr, dc, weight in (
+                (0, 0, (1.0 - fr) * (1.0 - fc)),
+                (0, 1, (1.0 - fr) * fc),
+                (1, 0, fr * (1.0 - fc)),
+                (1, 1, fr * fc),
+            ):
+                dem_corner = self.dem[r0 + dr, c0 + dc].astype(float)
+                dsm_corner = self.dsm[r0 + dr, c0 + dc].astype(float)
+                ok &= np.isfinite(dem_corner) & np.isfinite(dsm_corner)
+                ok &= (dem_corner != self.nodata) & (dsm_corner != self.nodata)
+                dem_acc += weight * dem_corner
+                dsm_acc += weight * dsm_corner
+            dem_values[inside] = dem_acc
+            dsm_values[inside] = dsm_acc
+            valid[inside] = ok
         dsm_values[valid] = np.maximum(dsm_values[valid], dem_values[valid])
         dem_values[~valid] = np.nan
         dsm_values[~valid] = np.nan

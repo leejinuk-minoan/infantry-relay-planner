@@ -5,8 +5,8 @@
   // Equipment reserve fitted to the 1st field test (2026-11-24, 80 links).
   // Projects saved before this calibration carry no basis tag and are moved
   // to the calibrated default on load.
-  const DEFAULT_SYSTEM_MARGIN_DB = 19.3;
-  const MARGIN_BASIS = "field-1st-2026-11-24-demshift";
+  const DEFAULT_SYSTEM_MARGIN_DB = 17.0;
+  const MARGIN_BASIS = "field-1st-2026-11-24-demshift-bilinear";
   const state = {
     command: null,
     commandAntenna: "long",
@@ -561,7 +561,7 @@
       const previous = normalizeMargin(payload.system_margin_db ?? 0);
       state.systemMarginDb = DEFAULT_SYSTEM_MARGIN_DB;
       if (Math.abs(previous - DEFAULT_SYSTEM_MARGIN_DB) > 1e-9) {
-        marginNotice = `장비 여유를 보정값 ${signedDb(DEFAULT_SYSTEM_MARGIN_DB)}(1차 실측·DEM 위치 보정)로 맞췄습니다 (이전 ${signedDb(previous)}).`;
+        marginNotice = `장비 여유를 보정값 ${signedDb(DEFAULT_SYSTEM_MARGIN_DB)}(1차 실측·지형 보간·위치 보정)로 맞췄습니다 (이전 ${signedDb(previous)}).`;
       }
     }
     renderSettings();

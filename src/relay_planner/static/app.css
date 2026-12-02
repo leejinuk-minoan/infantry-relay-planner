@@ -145,7 +145,7 @@ button.danger-ghost { color: #c33e3e; background: #fff; border-color: #edcaca; }
 .result-item.warning { border-left: 4px solid var(--orange); }
 .statusbar { height: 26px; display: flex; align-items: center; gap: 18px; padding: 0 12px; border-top: 1px solid #bec8cf; background: #f4f7f8; color: #61717c; font-size: 9px; }
 .statusbar .push { margin-left: auto; }
-.toast { position: fixed; z-index: 20; left: 50%; bottom: 38px; transform: translateX(-50%); max-width: 520px; padding: 10px 15px; border-radius: 5px; background: #182b37; color: white; box-shadow: 0 5px 24px #0005; font-size: 11px; }
+.toast { position: fixed; z-index: 20; left: 50%; bottom: 80px; transform: translateX(-50%); max-width: 520px; padding: 10px 15px; border-radius: 5px; background: #182b37; color: white; box-shadow: 0 5px 24px #0005; font-size: 11px; }
 .hidden { display: none !important; }
 .command-marker, .route-marker, .relay-marker, .relocation-marker { display: grid; place-items: center; color: white; font-weight: 800; border: 2px solid white; box-shadow: 0 2px 8px #0006; }
 .command-marker { width: 28px; height: 28px; background: #c3223d; border-radius: 5px; }
